@@ -1,0 +1,92 @@
+# prism-climate
+
+An **unofficial** Python client for [PRISM](https://prism.oregonstate.edu/) gridded climate
+data (Oregon State University / NACSE). It fetches, caches, and normalizes PRISM grids into
+documented [`xarray`](https://docs.xarray.dev/) objects — correct units, CRS, and enough
+provenance to reproduce a result later — and does basic local spatial subsetting.
+
+> **Not affiliated with or endorsed by Oregon State University or the PRISM Climate Group.**
+> This is an independent client that talks to PRISM's public web service. Your use of PRISM data
+> through this package is subject to PRISM's own [terms of use](https://prism.oregonstate.edu/terms/),
+> including their citation requirement (see [Citing PRISM](#citing-prism) below).
+
+> **Status: pre-release / work in progress.** The repository is scaffolded; the public API below
+> is planned, not yet implemented. See
+> [`docs/requirements.md`](https://github.com/goldenrod-analytics/prism-climate/blob/main/docs/requirements.md)
+> for the full specification.
+
+## Install
+
+```
+pip install prism-climate
+```
+
+(Not yet published to PyPI.)
+
+## What it does
+
+- Fetches PRISM daily / monthly / annual grids for `ppt`, `tmin`, `tmax`, `tmean`, `tdmean`,
+  `vpdmin`, `vpdmax` from the web service, one grid per request, politely (PRISM rate-limits
+  aggressive downloading).
+- Decodes each grid into an `xarray.DataArray` with correct units, CRS, `NaN` for missing data,
+  and provenance attributes (which PRISM version produced it).
+- Tracks whether a grid is provisional or stable, using PRISM's release-date and grid-count
+  services, so you can tell when a cached grid has been superseded.
+- Caches everything locally so a repeated request is served from disk, never re-downloaded.
+- Crops to a bounding box or extracts a point time series, locally, after download.
+
+## What it does *not* do
+
+- **No degree-day or other agronomic math** — that is the sibling package `gddkit`.
+- **No other data sources** (gridMET, Daymet, HRRR, URMA, …). PRISM only.
+- **No forecasting, ensembles, or trend/analog modeling** — those belong in the application.
+- **No zonal statistics, reprojection beyond a usable CRS, plotting, or climatological normals.**
+
+## The data contract (shared with `gddkit`)
+
+`prism-climate` produces and `gddkit` consumes. The two packages never import each other; this
+written contract is their only coupling, and it is reproduced identically in both READMEs.
+
+- **Type:** `xarray.DataArray`. Dims `(time, y, x)` for grids, `(time,)` for extracted points.
+- **`units` attribute is required**, CF spelling (`degC` for temperature, `mm` for precipitation).
+  `gddkit` raises on missing or mismatched units rather than guessing, so this side always sets it.
+  PRISM serves °C and mm regardless of its map graphics; units are never inferred.
+- **Missing data is `NaN`.** No sentinel, no fill, no interpolation — gap handling is the
+  consumer's job.
+- **CRS travels on the coordinates** (`rioxarray` conventions).
+- **Provenance attributes pass through.** Every output array carries enough to reproduce it:
+
+  | attribute | meaning |
+  |---|---|
+  | `units` | `"degC"` (or `"mm"`) |
+  | `prism_element` | e.g. `"tmin"` |
+  | `prism_region` | e.g. `"us"` |
+  | `prism_resolution` | e.g. `"800m"` |
+  | `prism_release_date` | when PRISM last reprocessed this grid |
+  | `prism_grid_count` | PRISM update number, 1–8 |
+  | `prism_dataset_type` | `"AN"` or `"LT"` |
+  | `prism_day_definition` | `"24h ending 1200Z"` |
+  | `fetch_datetime` | UTC time this client retrieved it |
+  | `content_sha256` | hash of the `.tif` as downloaded |
+  | `prism_climate_version` | this package's version |
+
+  `gddkit` carries these into its own output, so an accumulated result stays traceable to the
+  exact grids that produced it.
+
+## Citing PRISM
+
+If you use PRISM data (including through this package), cite the PRISM Climate Group. See PRISM's
+[terms of use](https://prism.oregonstate.edu/terms/) for the current wording. A typical citation:
+
+> PRISM Climate Group, Oregon State University, https://prism.oregonstate.edu, data accessed
+> *[date]*.
+
+## Contributing & support
+
+See [`CONTRIBUTING.md`](https://github.com/goldenrod-analytics/prism-climate/blob/main/CONTRIBUTING.md).
+Maintained as time permits; issues triaged but not guaranteed, PRs welcome but review may be slow,
+no SLA.
+
+## License
+
+[Apache-2.0](https://github.com/goldenrod-analytics/prism-climate/blob/main/LICENSE).

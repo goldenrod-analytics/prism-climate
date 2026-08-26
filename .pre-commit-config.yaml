@@ -1,0 +1,22 @@
+# Runs automatically on `git commit`. Enable once per clone with:  pre-commit install
+# Secret scanning here is a hook, not a discipline — the repo is public and history is permanent.
+# Pinned revs below are a starting point; bump them with `pre-commit autoupdate`.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.6.9
+    hooks:
+      - id: ruff          # lint (auto-fixes what it safely can)
+        args: [--fix]
+      - id: ruff-format   # format
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.21.1
+    hooks:
+      - id: gitleaks      # block a commit that contains anything resembling a credential
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: check-added-large-files   # guards against committing a full PRISM grid by accident

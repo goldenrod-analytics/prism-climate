@@ -1,0 +1,74 @@
+# Package metadata and tooling config. See docs/context/packaging-handoff.md for the rules
+# behind every choice here. Values marked "frozen" feed PyPI Trusted Publishing and must not
+# change after the pending publisher is configured.
+
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[project]
+name = "prism-climate"                       # frozen (distribution + repo name)
+dynamic = ["version"]                        # version comes from git tags via hatch-vcs
+description = "Unofficial Python client for PRISM gridded climate data"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"                        # SPDX form (PEP 639); do NOT also add a License classifier
+authors = [{ name = "Tim Farkas", email = "tim@goldenrodanalytics.com" }]
+keywords = ["prism", "climate", "gridded", "weather", "xarray", "cog"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Topic :: Scientific/Engineering :: Atmospheric Science",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+]
+# Libraries constrain (floors, no ceilings) rather than pin. Add an upper bound only where a
+# break is known. This list is authoritative per the library handoff; do not add silently.
+dependencies = [
+  "numpy>=1.24",
+  "xarray>=2023.1.0",
+  "rioxarray>=0.15",
+  "rasterio>=1.3",
+  "requests>=2.28",
+]
+
+[project.urls]
+Homepage = "https://github.com/goldenrod-analytics/prism-climate"
+Issues = "https://github.com/goldenrod-analytics/prism-climate/issues"
+Changelog = "https://github.com/goldenrod-analytics/prism-climate/blob/main/CHANGELOG.md"
+
+[tool.hatch.version]
+source = "vcs"
+# GitHub tarball/ZIP downloads carry no .git, so a non-git build would otherwise report a
+# silent 0.0.0. The +unknown local segment makes such a build obvious instead.
+fallback-version = "0.0.0+unknown"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/prism_climate"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/", "tests/", "README.md", "LICENSE", "CHANGELOG.md"]
+
+# Dev-only tooling. `uv sync` installs this group; it is not a runtime dependency.
+[dependency-groups]
+dev = [
+  "pytest>=8",
+  "mypy>=1.11",
+  "ruff>=0.6",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+extend-exclude = ["docs"]   # illustrative code in docs/*.md is not shipped code
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

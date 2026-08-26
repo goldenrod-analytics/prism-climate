@@ -1,0 +1,163 @@
+# CLAUDE.md
+
+Guidance for Claude Code sessions working in this repository.
+
+## What This Project Is
+
+`prism-climate` is an unofficial Python client library for PRISM gridded climate data
+(Oregon State University / NACSE). It fetches, caches, and normalizes PRISM grids into
+documented `xarray` objects, with enough provenance to reproduce a result later. It is
+published to PyPI.
+
+It is one half of a two-package pair. Its sibling `gddkit` computes growing degree days from
+what this package produces. The two never import each other; they are coupled only by a
+written data contract (see `docs/requirements.md` §3). **This library must never compute
+degree days** — that is `gddkit` — and must never add another data source.
+
+**Read `docs/requirements.md` before making design decisions**, and Tim's authoritative
+`docs/context/prism-climate-handoff.md` behind it. `requirements.md` says *what* the library
+must do; a later `docs/design.md` will say *how*. When a document and the code disagree, that
+disagreement is a bug worth fixing — don't let it stand.
+
+Two shared documents own things this repo must not re-derive: `docs/context/packaging-handoff.md`
+(build backend, `pyproject.toml`, Trusted Publishing, CI, release policy, and repository hygiene
+across both packages — read it before touching packaging) and `distribution-options.md` (release
+timing; this is the deferred package — still in Google Drive).
+
+---
+
+## Working Agreements
+
+### Discuss the test list before writing tests
+
+**This is the primary review gate.** Before writing test code for any feature or fix:
+
+1. Present the list of test cases in prose — what will be covered, what is deliberately not
+   covered, and which edge cases matter.
+2. Wait for the human to approve or redirect.
+3. Then write the tests, then the implementation.
+
+The rationale: tests are the executable specification. If the test suite targets the right
+functionality, the implementation follows. The human does not need to review every line of
+implementation, but must always have a real conversation about what the tests are aiming at —
+that conversation is where disagreements about intent surface, and it is far cheaper to
+redirect a list than a file.
+
+A test list is not a formality. It should be specific enough to disagree with: "handles bad
+input" is useless; "a grid requested twice within 24 hours is served from the cache on the
+second call, with no second network request" is reviewable.
+
+This gate applies to every implementation task, including small ones. Skipping it because a
+change "obviously only needs one test" is exactly the case where an unexamined assumption
+slips through.
+
+### Keep the documents current as decisions are made
+
+Four documents, four jobs. A decision updates the one that owns it, in the same change that
+makes the decision — not afterwards.
+
+| Document | Owns | Update when |
+| --- | --- | --- |
+| `docs/requirements.md` | what the library must do and why | a capability, constraint, or the data contract changes |
+| `docs/design.md` | how the code is organized and works | module layout, function signatures, or internals change |
+| `CLAUDE.md` | how code gets written here | a boundary or convention changes |
+| `README.md` | orientation for a newcomer | scope, status, or how to install and use it changes |
+
+Decisions reached in review are recorded before the pull request merges. A decision that
+lives only in a review thread is lost, and the document that contradicts it becomes actively
+misleading — worse than no document.
+
+When a decision reverses an earlier one, say so and say why. A reversal without its rationale
+reads as an inconsistency for the next person to trip over.
+
+### Follow TDD
+
+Tests first, then implementation. The test list above *is* the plan for the red phase. Do not
+write implementation code before its failing test exists.
+
+### Do not claim something works without running it
+
+Run the tests. Show the output. "Should work" and "the change is complete" are not
+verification. If a step was skipped or a test fails, say so plainly.
+
+### Write for the reader
+
+All prose — docs, reviews, PR descriptions, commit messages — follows `writing_style.md`:
+plain language, no long noun strings, active voice.
+
+---
+
+## Hard Boundaries
+
+These exist because violating them silently dissolves an architectural decision. If one seems
+wrong, raise it — do not route around it.
+
+### This repository owns PRISM access, and nothing downstream of it
+
+- **Do** implement PRISM fetching, caching, archive unpacking, and decoding to `xarray`. That
+  is what this library is for.
+- **Never compute degree days**, or any other derived agronomic value. That is `gddkit`. The
+  failure mode this prevents: a helpful inline `calculate_gdd()` that works, gets depended on,
+  and quietly makes the library boundary fictional.
+- **Never add another data source** (gridMET, Daymet, HRRR, URMA, …). If a project needs one,
+  it writes a thin adapter of its own. The data-source decision is settled: all PRISM.
+- **Never infer units, the day boundary, or the CRS.** Read them from the data, or raise. PRISM
+  serves °C and mm regardless of what its map graphics show; a PRISM "day" ends at 12Z, not
+  local midnight. Guessing any of these silently corrupts a downstream degree-day sum.
+
+### Download-and-cache only — never byte-range, never parallel
+
+PRISM's rate limits make these architectural constraints, not courtesies (see
+`docs/requirements.md` §5–6 for the full reasoning).
+
+- No byte-range reads, `/vsicurl`, `/vsizip`, or partial-COG access. The access pattern is
+  foreclosed; if it looks possible, re-read the rate limit.
+- Fetch **serially**, at least 2 seconds apart. Any parallelism must be opt-in, capped, and
+  loudly documented — the blast radius is a shared office IP address.
+- **Never retry into a rate-limit rejection.** Retrying is what escalates to an IP block. Back
+  off and surface a clear error instead.
+- **Never discard the ancillary files** in a grid package (`.info.txt`, `.stn.csv`, `.xml`,
+  …). They are the evidence of which model run produced a grid.
+
+### The cache is correctness, not performance
+
+A cache miss that should have been a hit doesn't cost latency — it costs the ability to fetch
+that grid at all for the rest of the day. And which grid *vintage* the cache serves changes a
+user's numbers with nothing in their code to show it. Treat cache and staleness logic as
+numerical semantics: freshness is decided by the release-date service, never by
+re-downloading. See `docs/requirements.md` §5.
+
+### Never commit secrets, client data, or unvetted PRISM grids
+
+- No credentials, tokens, or keys anywhere in the repo — including config or environment files
+  checked into git. Releasing to PyPI uses Trusted Publishing via OIDC, so a long-lived PyPI
+  token should not exist in the first place. Secret scanning runs as a pre-commit hook
+  (`gitleaks`/`detect-secrets`), not as a discipline. The repo is public and its history is
+  permanent, so this matters from the first commit.
+- No client names, client-supplied data, or outputs derived from them. This repo is public.
+- **Default to synthetic test fixtures.** Do **not** commit a real PRISM grid (even a small
+  cropped one) as a fixture without first verifying PRISM's terms permit redistribution — their
+  terms require acknowledgment and the redistribution stance is unsettled. If a real grid is
+  ever used, record the terms check in a comment beside it (`packaging-handoff.md` §3).
+
+---
+
+## Conventions
+
+- **Python.** Type hints throughout.
+- **Pure logic stays pure.** Decoding, subsetting, and normalization take and return
+  arrays/objects with no network calls, so they are testable without hitting PRISM. Keep the
+  HTTP-and-cache layer separate from the transform layer — that separation is what lets most
+  of the library be tested against synthetic fixture grid packages instead of the live service.
+- **Provenance travels with the data.** Every output `DataArray` carries the provenance
+  attributes in the data contract (`docs/requirements.md` §3). Do not drop them.
+
+---
+
+## Git
+
+Trunk-based: feature branches and `main`.
+
+- Commit or push only when asked. If on `main`, branch first.
+- `packaging-handoff.md` owns CI, versioning, and release policy for both packages — defer to
+  it for the specifics rather than re-deriving them here.

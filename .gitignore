@@ -1,0 +1,28 @@
+# Build artifacts
+dist/
+build/
+*.egg-info/
+.eggs/
+
+# Bytecode and tool caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+.env
+
+# Local PRISM cache and any local data — never commit downloaded grids or client data
+.prism-climate/
+data/
+scratch/
+
+# OS and editor cruft
+.DS_Store
+*.swp
+.idea/
+.vscode/

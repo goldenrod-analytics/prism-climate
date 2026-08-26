@@ -1,0 +1,57 @@
+# Runs on every push and pull request. Uses uv to manage the environment.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+      - run: uv sync
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy src
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # hatch-vcs needs full history + tags to compute the version
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: uv sync
+      - run: uv run pytest
+
+  # The sdist round-trip: build the source distribution, rebuild and install it from a clean
+  # directory, then run the tests against the INSTALLED package (not the repo). This catches a
+  # file missing from the sdist — usually test data — that a normal test run would never notice.
+  sdist-roundtrip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+      - name: Build sdist and wheel
+        run: uv build
+      - name: Rebuild from the sdist in a clean dir and test the installed package
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rt
+          tar -xf dist/*.tar.gz -C /tmp/rt --strip-components=1
+          cd /tmp/rt                       # deliberately NOT the repo root
+          uv venv
+          uv pip install . pytest
+          uv run --no-project python -c "import prism_climate; v = prism_climate.__version__; print('installed version', v); assert v, 'no version resolved from the installed package'"
+          uv run --no-project pytest
