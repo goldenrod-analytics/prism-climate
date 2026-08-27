@@ -11,7 +11,7 @@
    the website.
 
 Two companion docs own things this document does **not** re-derive: `docs/context/packaging-handoff.md`
-(build backend, `pyproject.toml`, Trusted Publishing, CI, and generalized release policy — its concrete decisions are folded into §10–11) and `distribution-options.md` (in Goldenrod Google Drive).
+(build backend, `pyproject.toml`, Trusted Publishing, CI, and generalized release policy — its concrete decisions appear in the packaging and build-sequence sections, §10–11) and `distribution-options.md` (in Goldenrod Google Drive).
 
 > **Note on this doc's job.** This is the **authoritative** statement of *what must be true* of the
 > library, grounded in the verified web-service facts. It carries the still-open DECISIONs forward
@@ -37,7 +37,7 @@ October 2025 format migration — it still expects the `.bil` files PRISM no lon
 default. The gap is "nothing current in any language," which is the strategic case for publishing.
 
 **General-purpose, not single-consumer.** The library is written for any PRISM user, so it stays
-agnostic to *why* a grid, date range, or normal is fetched (§8). All downstream science stays
+agnostic to *why* a grid, date range, or normal is fetched (the non-goals, §8). All downstream science stays
 application-side — forecasting, ensembling, detrending, domain-specific modeling.
 
 ---
@@ -73,7 +73,7 @@ and `.stn.csv` are the strongest evidence of which model run produced a grid:
 | File | Contents | Keep |
 | --- | --- | --- |
 | `.tif` | the COG raster | yes |
-| `.info.txt` | internal PRISM parameters, incl. `PRISM_DATASET_TYPE` (AN vs LT) | yes — provenance |
+| `.info.txt` | internal PRISM parameters, incl. `PRISM_DATASET_TYPE` (a compound token, e.g. `an91/r2112` — **not** a bare `AN`/`LT` flag; verified 2026-08-27, probes/findings.md §0) | yes — provenance |
 | `.stn.csv` | stations that fed this model run | yes — provenance |
 | `.xml` | FGDC metadata | yes |
 | `.prj` | projection | yes |
@@ -89,12 +89,17 @@ different times with nothing in the name to say so. Two services are the replace
   grid **or a date range** (one call covers a whole season — use this). Populated **April 2014
   forward** only; older → empty line.
 - **Grid Count** — `…/get/gridCount/<region>/<element>/<date>`. Returns a single integer 1–8. The
-  path has **no `<res>` segment** — the update number is identical across resolutions.
-- *Syntax caveats to verify live (TODO):* the PDF's releaseDate syntax line shows a doubled slash
-  but the worked examples use a single slash — trust the examples; gridCount omits resolution
-  despite the PDF claiming "identical" syntax. Verify both empirically.
+  path has **no `<res>` segment** — the update number is identical across resolutions. **This
+  service is the authoritative update number.** Verified 2026-08-27 (probes/findings.md §4): it
+  returned 8 for every stable grid probed across 2024–2025. **Do not** read the update number from
+  the package's `PRISM_DATASET_RELEASE_NUMBER` field instead — that is a *different* counter (it read
+  9 on one grid, and is absent from some older grids), so the service value and the package field are
+  not interchangeable.
+- *Syntax caveats (checked live 2026-08-27):* gridCount omits the resolution segment and returned a
+  bare integer as documented. The releaseDate service and its date-range form are still to verify
+  (probes/findings.md §4).
 
-**What "provisional" means — definition still to be pinned (§9).** Before the migration, PRISM's
+**What "provisional" means — definition still to be pinned (the open-decisions list, §9).** Before the migration, PRISM's
 filenames carried an explicit `early` / `provisional` / `stable` token. The Oct 2025 migration
 removed it, and **PRISM publishes no replacement formula** — so the library must define the boundary
 itself from the two signals it does have: the grid count (the update number, 1–8 daily / 1–7
@@ -104,20 +109,30 @@ daily / 7 monthly) **and** its data date is more than six months old with a rele
 longer advancing; until both hold it is *provisional* — still inside the ~6-month revision window and
 subject to change. Because the rule keys on "more than six months old," the stable/provisional
 boundary is a **moving cutoff** that tracks today's date (roughly today − 6 months), not a fixed one.
-**PLACEHOLDER — confirm on the live-test pass (§9):** that the update number really does top out at 8
+**PLACEHOLDER — confirm with a probe against the live service (see the open-decisions list, §9):** that the update number really does top out at 8
 (7 monthly) and stop there, and that the release date stops advancing at the same point; adjust the
 rule to whatever the service actually does.
 
 **Rate limits — a hard architectural constraint.** Download activity is
-continuously monitored. **If a file is downloaded twice in a 24-hour period, no further downloads of
-that file are allowed for the rest of that period.** Repeated excessive activity may cause **IP
-address blocking**. PRISM's own sample
-script sleeps **2 s** between requests; treat that as a floor. This makes caching **mandatory**: a
-cache miss doesn't cost latency, it costs the ability to fetch that grid at all for the rest of the day.
+continuously monitored. **If a file is downloaded twice in one Pacific-time calendar day, no further
+downloads of that file are allowed until the count resets at the next Pacific midnight.** (Verified
+2026-08-27, probes/findings.md §2 — the refusal message reads "more than twice in one day (Pacific
+local time)"; this is a Pacific *calendar day*, not a rolling 24-hour window.) Repeated excessive activity may cause **IP address blocking**. PRISM's own sample script
+sleeps **2 s** between requests; treat that as a floor. This makes caching **mandatory**: a cache
+miss doesn't cost latency, it costs the ability to fetch that grid at all for the rest of the day.
+
+**How a refusal looks on the wire (verified 2026-08-27, probes/findings.md §2).** A rate-limit
+refusal comes back as **HTTP 200** with `Content-Type: application/octet-stream` — a success status
+and a real content type. The tell is the `Content-Disposition` filename, which is
+`<gridname>_error_msg_<N>.txt` (a `.txt`) instead of the `.zip` a grid returns, and the body is a
+short plain-text warning. **So a 200 is not proof of a grid — the client must check that the payload
+is actually a zip before accepting it,** and must raise a distinct, non-retryable error on a refusal
+(§6). Still open: whether a *failed* attempt itself counts toward the two-per-day cap (see the
+open-decisions list, §9) — do not test this deliberately, since repeated offenses risk a block.
 
 **Units — per variable.** PRISM's map graphics show °F and inches, but the served data are metric.
 Units are a **known fact of the element**, not something to read off a graphic or guess from values;
-set them explicitly per variable (§3) and **never infer**. Raise on an unrecognized element rather
+set them explicitly per variable (the data contract, §3) and **never infer**. Raise on an unrecognized element rather
 than defaulting.
 
 | Element(s) | Quantity | Units |
@@ -129,17 +144,20 @@ than defaulting.
 | `soltrans` *(normals only)* | atmospheric transmittance | unitless (0–1) — **verify live (§9)** |
 
 The four solar variables exist **only** as normals (F8). Their units are the least-documented of
-the set, so they are flagged for the live-testing pass rather than asserted.
+the set, so they are flagged for a probe against the live service (the open-decisions list, §9) rather than asserted.
 
-**Day boundary.** A PRISM "day" is the 24 hours **ending at 12Z**, not local midnight (~5–6 AM
-Mountain). How tmin/tmax attribute to the labeled date can silently offset a GDD accumulation by a
-day. **Establish empirically against station obs; do not infer from docs (blocking TODO — §9).**
+**Day boundary — established.** A PRISM "day" is the 24 hours **ending at 12Z on the labeled date**,
+not local midnight (~5–6 AM Mountain). Established empirically against station observations, not
+inferred from docs (verified 2026-08-27; probes/findings.md §1). Because that window ends in
+the local pre-dawn, a grid dated D is drawn almost entirely from the **previous local calendar
+day's** weather — a one-day offset that can silently shift a GDD accumulation, so tmin/tmax must be
+attributed with this in mind.
 
 **30-year normals** (current period 1991–2020) are a **supported product** (F8), delivered as the
 same COG grid-package `.zip` under the same naming scheme, but with three differences from the
 time-series data:
 - **Separate endpoint** — a dedicated normals path, `…/data/public/normals/<res>/<element>/<date>`,
-  not the `/data/get/` time-series service (verify the exact syntax live — §9).
+  not the `/data/get/` time-series service (verify the exact syntax live — the normals probe pass in the open-decisions list, §9).
 - **A larger variable set** — the seven standard variables **plus four solar variables**
   (`soltotal`, `solslope`, `solclear`, `soltrans`) that exist *only* as normals, for region `us`.
 - **Keyed by month or day, not a calendar date** — timesteps are monthly and daily (annual to
@@ -149,7 +167,7 @@ time-series data:
 **Normals grid-package contents** — the FTP/formats docs describe normals as the same COG grid
 package, so contents should mirror the time-series table above, with the provenance files differing
 because a normal is a 30-year product, not one dated model run. **Confirm against a live normals
-download (§9):**
+download (the normals probe pass, §9):**
 
 | File | Contents | Keep |
 | --- | --- | --- |
@@ -187,9 +205,9 @@ carries enough to diagnose both:
 | `prism_region` | `"us"` |
 | `prism_resolution` | `"800m"` |
 | `prism_release_date` | from the releaseDate service |
-| `prism_grid_count` | update number 1–8 from the gridCount service |
-| `prism_dataset_type` | `"AN"` or `"LT"`, read from `.info.txt` |
-| `prism_day_definition` | `"24h ending 1200Z"` |
+| `prism_grid_count` | update number 1–8 from the **gridCount service** (not the package's `PRISM_DATASET_RELEASE_NUMBER`, which is a different counter — §2) |
+| `prism_dataset_type` | the `PRISM_DATASET_TYPE` token from `.info.txt`, stored **verbatim** (e.g. `"an91/r2112"`) — a compound identifier, not an `AN`/`LT` flag (§2). Derive AN-vs-LT from its prefix if needed. |
+| `prism_day_definition` | `"24h ending 1200Z on the labeled date"` — verified 2026-08-27 (probes/findings.md §1) |
 | `fetch_datetime` | UTC, when the client retrieved it |
 | `content_sha256` | hash of the `.tif` as downloaded |
 | `prism_climate_version` | package version |
@@ -200,15 +218,17 @@ exact grids that produced it. That property is the point; protect it.
 **The normals case (F8).** A 30-year normal is not a dated model run, so the two attrs that track
 PRISM's re-modeling do not apply. For normals, replace `prism_release_date` and `prism_grid_count`
 with the two below; every other attr keeps its meaning, and `prism_dataset_type` is `"normals"`
-rather than `"AN"`/`"LT"`.
+rather than a time-series token like `an91/r2112` (the verified-facts section, §2) — confirm the
+normals `.info.txt` field on the normals probe pass (the open-decisions list, §9).
 
 | attr | value |
 | --- | --- |
 | `prism_normals_period` | the 30-year period, e.g. `"1991-2020"` |
-| `prism_normals_version` | PRISM's normals product version, read from the package metadata — **confirm the exact field on the live-test pass (§9)** |
+| `prism_normals_version` | PRISM's normals product version, read from the package metadata — **confirm the exact field with a probe against the live service (§9)** |
 
 **Boundary note:** `gddkit` leaves the day-boundary definition to its caller — it accepts whatever daily
-tmin/tmax it's given. So PRISM's 12Z day definition is *this library's* problem to pin down (§9 #1).
+tmin/tmax it's given. So PRISM's 12Z day definition — now established (the verified-facts section, §2)
+— is *this library's* to carry and stamp, not `gddkit`'s.
 
 ---
 
@@ -218,15 +238,15 @@ tmin/tmax it's given. So PRISM's 12Z day definition is *this library's* problem 
 one day/month/year. Read the filename from the `Content-Disposition` header.
 
 **F2 — Fetch a date range.** Given an element and a date range → retrieve every grid in it,
-sequentially and politely paced (§6), and **resumable** so a long range survives interruption
+sequentially and politely paced (the fetch-discipline rules, §6), and **resumable** so a long range survives interruption
 without restarting.
 
 **F3 — Decode to the contract.** Unzip → read the COG into an `xarray.DataArray` with correct
 CRS/coords/`NaN`, set `units`, parse `.info.txt` (for `PRISM_DATASET_TYPE`) and `.stn.csv`, and
-stamp all provenance attrs (§3). Stack a range into a `(time, y, x)` cube along `time`.
+stamp all provenance attrs (the data contract, §3). Stack a range into a `(time, y, x)` cube along `time`.
 
 **F4 — Version awareness.** Expose each grid's release date, grid count (1–8), and whether it is
-provisional or stable (per the definition in §2). Support checking a cached grid's version against
+provisional or stable (per the version-signal definition in the verified-facts section, §2). Support checking a cached grid's version against
 the live service **without downloading the grid** — that is exactly what the releaseDate service
 (with ranges) is for — so a consumer can decide when to re-fetch. Also expose the current
 **stable/provisional boundary** directly: a call that returns the cutoff data date, so a consumer can
@@ -234,7 +254,7 @@ ask PRISM where the boundary sits today instead of hardcoding a six-month window
 boundary is a moving cutoff (§2) and is only as firm as the definition it rests on.
 
 **F5 — Local spatial subsetting.** All subsetting happens **locally, after the full grid is on
-disk** (server-side subsetting is foreclosed — §5). Scope: clip/mask to a **bounding box or an
+disk** (server-side subsetting is foreclosed — scale & cache, §5). Scope: clip/mask to a **bounding box or an
 arbitrary polygon** (cells outside the geometry become `NaN` — a mask, not an aggregation), and
 extract a `(time,)` series at a point by **nearest cell** (no interpolation). Outputs are
 contract-shaped and carry the CRS. Subsetting never changes what the cache holds: the cache always
@@ -244,14 +264,15 @@ serve a bbox clip, a polygon mask, and a point extraction without ever being re-
 **F6 — Cache (mandatory, the primary interface).** Persist fetched data so a repeated request is
 served from disk and **never re-downloaded**; re-fetching requires an explicit override. The cache
 is what keeps the package usable under PRISM's limits and what makes results reproducible. Detail in
-§5.
+the scale & cache section (§5).
 
 **F7 — Preserve ancillary grid-package files** (`.stn.csv`, `.info.txt`, `.xml`, `.prj`, …) as
 provenance rather than discarding on unpack.
 
 **F8 — Fetch 30-year normals.** Retrieve PRISM normals (current period 1991–2020) for a variable, at
-daily / monthly / annual timestep and 800m or 4km, and decode them to the same contract (§3).
-Normals come from PRISM's separate normals endpoint (§2), not the time-series service, and are
+daily / monthly / annual timestep and 800m or 4km, and decode them to the same contract (the data
+contract, §3). Normals come from PRISM's separate normals endpoint (the verified-facts section, §2),
+not the time-series service, and are
 static releases — so the provisional/version logic (F4) does not apply; provenance records the
 normals period and product version in place of a release date / grid count.
 
@@ -263,18 +284,18 @@ normals period and product version in place of a release date / grid count.
 independent levels: (1) the COG is inside a zip, not a bare `.tif`; (2) the URL is a dynamic
 endpoint resolved server-side, with the real filename in a header — nothing addressable to seek
 within; (3) the rate limit makes a windowed read (many requests against one URL) self-defeating —
-one windowed read would exhaust the twice-per-24h budget on the first tile. **This is
+one windowed read would exhaust the twice-per-Pacific-day budget on the first tile. **This is
 download-and-cache, not lazy remote access.**
 
 **Cost, stated plainly.** Every request returns a **full-region grid** (CONUS at the chosen
 resolution — ~5,750 × 3,250 cells at 800m), because there is no server-side sub-region fetch. A
 caller who wants a single field still downloads the whole grid and crops locally. So fetching a long
 date range is **bandwidth- and disk-bound, not request-count-bound**. Distinct dates are not
-throttled — the twice-per-24h limit is *per file* — so at the 2-second floor, N dates take about 2N
-seconds. What dominates is bytes on disk: an 800m grid is ~25× the size of a 4km grid. Implications
+throttled — the twice-per-Pacific-day limit is *per file* — so at the 2-second floor, N dates take
+about 2N seconds. What dominates is bytes on disk: an 800m grid is ~25× the size of a 4km grid. Implications
 for the library: offer subsetting (F5) so a caller works with
 only the area it needs (the cache still holds the full grid — see cache requirements below), and make
-**resolution an explicit choice** (§9) so the 25× difference is never a silent default.
+**resolution an explicit choice** (the open-decisions list, §9) so the 25× difference is never a silent default.
 
 **Cache requirements:**
 - **Cache full-region grids only.** The cache stores the complete CONUS grid exactly as downloaded;
@@ -291,7 +312,7 @@ only the area it needs (the cache still holds the full grid — see cache requir
   an analysis rest on data that may still move.
 - A cache **hit must never touch the network**; a version check (F4) may.
 
-**Cache format is an open DECISION (§9).** Options: a directory of zips + sidecar manifest;
+**Cache format is an open DECISION (the open-decisions list, §9).** Options: a directory of zips + sidecar manifest;
 extracted COGs + JSON metadata; or a small **SQLite index over a blob directory**. SQLite is the
 leaning option (cleanest release-date bookkeeping and concurrent access, at the cost of a less
 inspectable cache), but it is unresolved. **Do not pick a default — this is Tim's call.**
@@ -303,11 +324,18 @@ inspectable cache), but it is unresolved. **Do not pick a default — this is Ti
 From the PRISM download limits and access constraints:
 
 - **Download-and-cache only.** No byte-range, no `/vsicurl`, no `/vsizip`, no streaming partial COGs.
-  §5 is a finding, not a preference — if it looks possible, re-read the rate limit.
+  the scale & cache section (§5) is a finding, not a preference — if it looks possible, re-read the rate limit.
 - **Pacing:** **≥2 s between requests**, configurable but **never** defaulted lower.
 - **Retry** with exponential backoff on **5xx and timeouts** only. **Never retry on a rate-limit
-  rejection** — retrying is what escalates to an IP block. *(What a rejection looks like on the wire
-  still needs live verification — §9 #2.)*
+  rejection** — retrying is what escalates to an IP block. *(A rejection arrives as HTTP 200 with an
+  `_error_msg_<N>.txt` filename, not a 4xx — so detect it by the payload, not the status; verified,
+  the verified-facts section, §2.)*
+- **Remember a refusal; don't re-request it.** When PRISM refuses a grid, record the refusal (with
+  its Pacific date) and do not request that same grid again until the limit resets at the next
+  Pacific midnight — re-requesting a refused grid is itself an offense that pushes toward an IP block.
+  This is why "never retry" is not enough on its own: a later, *independent* request for the same
+  grid (from a loop, a retry wrapper, or another pipeline stage) must be short-circuited too. The
+  record is not a permanent cache entry; it expires on its own at the Pacific-day boundary.
 - **Serial by default.** Any parallelism must be opt-in, capped, and documented loudly — a PRISM
   block lands on the whole IP address that made the requests, cutting off PRISM for everything
   behind that address, not just the offending call.
@@ -329,8 +357,9 @@ if it were real. Specific cases:
   → raise "out of range for this timestep."
 - **Unrecognized element, region, or resolution** → raise, as with units (§2) — never default.
 - **Rate-limit rejection** → raise a distinct, non-retryable error, so a caller can tell it apart
-  from a transient 5xx and not retry into a block (§6 retry discipline; §9 #2 pins what the rejection
-  looks like on the wire).
+  from a transient 5xx and not retry into a block (§6 retry discipline). Detect it by the payload,
+  not the status: it is an HTTP 200 whose `Content-Disposition` filename ends `_error_msg_<N>.txt`
+  rather than `.zip` (§2).
 - **Malformed grid package** — the archive is missing its `.tif` or its ancillary files → raise
   rather than returning a partial result.
 
@@ -402,46 +431,80 @@ an opt-in async variant later; whether `element` accepts a list.
 
 On DECISION/TODO items, **stop and ask** rather than choosing a default.
 
+**How the open questions about PRISM get answered — probes, not tests.** Several of the questions
+here can only be settled by watching the live service behave — the 12Z day boundary, the rate-limit
+behavior on the wire, the normals endpoint, the version threshold. We answer these with *probes* —
+small scripts that fetch from the live PRISM service to record what it actually does. A probe is a
+different thing from a test, and the two live in different places:
+
+- **A probe** asks "what does PRISM actually do?" It talks to the live service, it never runs in
+  continuous integration (CI), and it does not ship with the package. Its durable output is a
+  written, dated finding, not a pass/fail. Probes live in the top-level `probes/` directory, with
+  their findings recorded in `probes/findings.md`.
+- **A test** asks "does our code do what we intend?" It runs against synthetic fixtures with no
+  network, runs in CI on every push, and ships in the source distribution. Tests live in `tests/`.
+
+The one crossing point: the day-boundary probe establishes the hours -> conversion (which time zone?) once against station observations, and that fact then becomes a test that guards against regressions
+(`tests/test_day_boundary.py`), run against a hand-built fixture rather than the live service. When
+a probe closes a question here, fold the answer into this
+document in the same change — a finding left only in `probes/findings.md` is a decision no reader of
+the requirements will see.
+
 **Settled (record, don't reopen):**
-- **All-PRISM** data source — no URMA or other source (§8).
-- **No cloud-native PRISM mirror exists**, so download-and-cache stands (§5).
+- **All-PRISM** data source — no URMA or other source (the non-goals, §8).
+- **No cloud-native PRISM mirror exists**, so download-and-cache stands (scale & cache, §5).
 
-**Clarified by the verified web-service docs (§2):** native format is **COG** (not BIL); releaseDate
-uses a single slash and gridCount omits resolution (still worth one live check).
+**Clarified by the web-service docs (the verified-facts section, §2):** native format is **COG** (not
+BIL); the releaseDate path uses a single slash.
 
-**Blocking TODOs**
-1. **12Z day-boundary alignment (Melanie)** — establish empirically vs. station obs; encode as a test; state
-   in output attrs. *Nothing downstream is trustworthy until pinned.* Highest priority.
-2. **Rate-limit behavior on the wire (Melanie)**—  Two questions:
-   (a) **When a second download of the same file is refused, what HTTP status/body is returned?** —
-   so the client can *detect* a rejection rather than retry into it; and (b) **does a *failed* attempt count toward the cap of
-   two downloads per file per 24 hours?** — because if it does, even bounded retries spend the file's budget
-   (see §6 retry discipline). Test carefully: one throwaway grid, a few well-spaced requests, an
-   identifiable User-Agent — the test is itself the behavior that risks a block.
-3. **Cache format** (§5): directory+manifest vs. extracted COGs+JSON vs. SQLite index (SQLite
-   leaning, unresolved).
-4. **Claim the PyPI name + configure pending Trusted Publishers** on PyPI *and* TestPyPI, keyed on
-   the four constants that must never change once the publisher is configured (packaging §2, §6): org
+**Resolved by the probes (folded into the body — recorded here so they are not reopened):**
+- **The 12Z day boundary** — a grid dated D is the 24 h ending 1200Z on D (window `W_12Z_end_D`),
+  established against USCRN station observations over two sweeps (21 days in March 2025, and 12 dates
+  across the seasons of 2024–2025); that window won every station-and-element case (MAE 0.4–1.6 °C,
+  correlation 0.90–1.00). Because it ends near 5–6 AM local, the value is drawn almost entirely from
+  the **previous local calendar day's** weather — a one-day offset a consumer must respect. Folded
+  into "Day boundary — established" (the verified-facts section, §2) and the `prism_day_definition`
+  attr (the data contract, §3). *Still to do:* the regression test `tests/test_day_boundary.py`
+  (build sequence, §11). Evidence: probes/findings.md §1.
+- **The rate-limit rejection on the wire** — a refusal is **HTTP 200** with a
+  `<gridname>_error_msg_<N>.txt` filename (not a `.zip`), and the cap is **two downloads per
+  Pacific-time calendar day**. Folded into "Rate limits" and "How a refusal looks on the wire" (the
+  verified-facts section, §2) and the fetch-discipline rules (§6). One sub-question stays open —
+  whether a *failed* attempt also counts toward the cap — but it **must not be tested deliberately**
+  (repeated offenses risk an IP block); answer it only as a safe side effect of other work. Evidence:
+  probes/findings.md §2.
+- **The version counters** — the **gridCount service** is the authoritative update number (1–8; it
+  read 8 for every stable grid sampled across 2024–2025), and the package's
+  `PRISM_DATASET_RELEASE_NUMBER` is a *different*, sometimes-absent counter that must not be used for
+  it. Folded into the version-signal facts (the verified-facts section, §2) and the `prism_grid_count`
+  attr (the data contract, §3). Evidence: probes/findings.md §4.
+
+**Blocking TODOs (currently open):**
+1. **Cache format** (scale & cache, §5): a directory of zips + manifest, extracted COGs + JSON, or a
+   SQLite index over a blob directory (SQLite leaning, unresolved). **Tim's call.**
+2. **Claim the PyPI name + configure pending Trusted Publishers** on PyPI *and* TestPyPI, keyed on the
+   four constants that must never change once the publisher is configured (packaging §2, §6): org
    `goldenrod-analytics`, repo `prism-climate`, workflow `publish.yml`, environment `pypi`.
-5. **Release timing** — the intellectual-property (IP) benefit comes from a public repo whose commit
-   dates predate the purchase order, separable from the PyPI upload; hold the substantive PyPI release until after the current
-   engagement (`distribution-options.md`). A real, minimal, tested `0.1.0` claims the name early —
-   **not** a placeholder squat.
-
-6. **Live-testing pass, alongside #2:** verify the normals endpoint against the live service — a dedicated path
-   `…/data/public/normals/<res>/<element>/<date>` appears to exist (distinct from `/data/get/`),
-   covering daily/monthly/annual at 800m/4km for ppt, tmin, tmax, tmean, tdmean, vpdmin, vpdmax (plus
-   the four solar variables — §2). Confirm the syntax, the delivered format (COG package?), whether a
-   `region` segment applies, and the **normals grid-package contents** (§2 table) from one live
-   download. Confirm as well the **provisional/stable threshold** the version-signal definition rests
-   on (§2 "What 'provisional' means"): that the grid count tops out at 8 daily / 7 monthly and stops
-   there, and that the release date stops advancing at the same point — then pin the operational rule
-   (and the `provisional_boundary` cutoff, F4) to whatever the service actually does.
+3. **Release timing** — the intellectual-property (IP) benefit comes from a public repo whose commit
+   dates predate the purchase order, separable from the PyPI upload; hold the substantive PyPI release
+   until after the current engagement (`distribution-options.md`). A real, minimal, tested `0.1.0`
+   claims the name early — **not** a placeholder squat.
+4. **Probe pass — the normals endpoint and the rest of the version signals.** Verify the normals
+   endpoint against the live service: a dedicated path `…/data/public/normals/<res>/<element>/<date>`
+   appears to exist (distinct from `/data/get/`), covering daily/monthly/annual at 800m/4km for the
+   seven standard variables plus the four solar variables (the verified-facts section, §2). Confirm
+   the syntax, the delivered format (COG package?), whether a `region` segment applies, and the
+   **normals grid-package contents** (the normals table, §2) from one live download. Then finish the
+   version-signal work the gridCount check began (see the resolved list above): verify the
+   **releaseDate service** (syntax and date-range form), and confirm the **provisional/stable
+   threshold** on a genuinely provisional recent grid — that the grid count climbs to its maximum and
+   the release date stops advancing together — then pin the operational rule and the
+   `provisional_boundary` cutoff (F4) to whatever the service does.
 
 **Still needs Tim:**
-7. **Confirm the output shape with Tim before either package's code depends on it (§3).** Every
-   output is a three-dimensional `(time, y, x)` array — time, north–south, east–west — and a point
-   series is `(time,)`. The library never returns a fourth dimension; assembling any higher-
+5. **Confirm the output shape** before either package's code depends on it (the data contract, §3).
+   Every output is a three-dimensional `(time, y, x)` array — time, north–south, east–west — and a
+   point series is `(time,)`. The library never returns a fourth dimension; assembling any higher-
    dimensional stack (multiple years, an ensemble, a scenario axis) is the caller's job. This is the
    shape `gddkit` will be written to expect, so a later change here is a breaking change to the
    coupling between the packages.
@@ -485,7 +548,11 @@ prism-climate/                     # repo: goldenrod-analytics/prism-climate  (p
 │   ├── test_normalize.py          # contract: dims, units, NaN, provenance attrs
 │   ├── test_cache.py              # hit never hits network; staleness logic
 │   ├── test_subset.py
-│   └── test_day_boundary.py       # the 12Z alignment test (TODO #1) — must pass before output is trusted
+│   └── test_day_boundary.py       # the established 12Z alignment (§2) — must pass before output is trusted
+├── probes/                        # live probes against PRISM — NOT shipped, NOT run in CI (§9)
+│   ├── README.md                  # what a probe is vs. a test; the fetch-safety protocol
+│   ├── findings.md                # dated record of what each probe established → folds into §9
+│   └── probe_*.py                 # day boundary + rate limit (done); normals + version signals (open)
 ├── docs/
 │   ├── requirements.md            # this file
 │   ├── design.md                  # the follow-up spec (§0)
@@ -533,7 +600,9 @@ changing which grid vintage a user reads changes their numbers with nothing in t
 
 ## 11. Suggested build sequence (after this doc is signed off)
 
-1. Resolve §9 items 6–7 with Tim; confirm the four Trusted-Publishing constants (§10) before claiming.
+1. Resolve the two remaining Tim items in the open-decisions list (§9) — the normals/version probe
+   pass and the output-shape confirmation; confirm the four Trusted-Publishing constants (the repo &
+   packaging section, §10) before claiming.
 2. Repo hygiene **first commit** (packaging §3): `LICENSE` (Apache-2.0), `.gitignore`, pre-commit
    hooks with secret scanning, `CHANGELOG.md` with the numerical-change policy at the top. Never
    commit client names, client data, or credentials.
@@ -542,7 +611,8 @@ changing which grid vintage a user reads changes their numbers with nothing in t
    start — a broken sdist discovered at release time is expensive.
 5. Build inside-out: `_endpoints` → `_fetch` + `_cache` → `_package` → `_normalize` → `_subset`,
    with the releaseDate/gridCount version logic early (cheap, no big downloads).
-6. Pin the 12Z day boundary (TODO #1) and lock it with `test_day_boundary.py` before trusting output.
+6. Lock the established 12Z day boundary (the verified-facts section, §2) into `test_day_boundary.py`
+   against a hand-built fixture before trusting output.
 7. Ship a real, minimal, tested `0.1.0` (tag `v0.1.0`) to claim the name — **not** a placeholder
    squat; run the TestPyPI dry run before real PyPI. Defer the substantive release + announcement
-   until after the current engagement (§9 #5). Tim reviews plan and code.
+   until after the current engagement (the release-timing item, §9). Tim reviews plan and code.

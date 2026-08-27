@@ -1,0 +1,253 @@
+# Probe findings
+
+What we learned by running the probes against the live PRISM web service. This is the durable
+record — the scripts are the means, these findings are the point.
+
+**How to use this file.** Each probe gets a section. Until a probe runs, its section states the
+question and stays marked *Open*. When it runs, record the date, what was observed, the evidence
+(request URLs, response headers, status codes, file listings), and the conclusion. Then fold the
+conclusion into `docs/requirements.md` in the same change, and note here which section it updated.
+
+A finding is a snapshot of what PRISM did on a date. PRISM already changed once (the October 2025
+migration). If a later symptom suggests it changed again, re-run the probe and add a new dated
+entry below the old one rather than editing the old one away.
+
+---
+
+## 0. Daily grid-package structure — foundational (requirements §2 table, §9)
+
+**Question.** What is actually inside a daily PRISM grid package? Confirm the §2 file table for
+the time-series product: which files are present, the contents of `.info.txt` (does
+`PRISM_DATASET_TYPE` appear, marking AN vs LT?), and the columns of `.stn.csv` — in particular,
+whether `.stn.csv` carries a **per-station daily value**, which the day-boundary probe (#1)
+depends on.
+
+**Why first.** It is the cheapest live contact with PRISM (one download), it stands up the shared
+fetch helper (`_common.py`), and its result decides the final design of probe #1.
+
+**Probe.** `probe_grid_package.py` — one request: `tmax`, `us`, `4km`, `2025-03-09` (a stable,
+past grid, out of the revision window; inside the March DST window probe #1 will use).
+
+**Status.** Run 2026-08-27. Confirmed the package shape; **found that `.stn.csv` carries no
+station values**, which forces a redesign of probe #1 (see below).
+
+**Finding (2026-08-27).** One live download of `tmax / us / 4km / 2025-03-09` — HTTP 200,
+3,179,979 bytes.
+
+- **Filename tokens confirm §2.** The `Content-Disposition` filename is
+  `prism_tmax_us_25m_20250309.zip`: the request path token `4km` appears as `25m` in the
+  filename, and the name comes from the header, not the URL.
+- **Package contents match the §2 table** — seven files: `.tif`, `.info.txt`, `.stn.csv`, `.xml`,
+  `.prj`, `.stx`, `.tif.aux.xml`. No surprises.
+- **`.info.txt` is `KEY: value` lines.** Notable, with consequences for the requirements:
+  - `PRISM_DATASET_TYPE: an91/r2112` — **not** the bare `AN` / `LT` that §2 and §3 assume. It is
+    a compound token (dataset `an91`, run `r2112`). The §3 provenance attr `prism_dataset_type`
+    needs its expected form corrected, and the parser must not assume a two-value enum.
+  - `PRISM_DATASET_RELEASE_NUMBER: 8` — the update number (grid count) is present **inside the
+    package**, not only from the gridCount service. Here it is 8, the daily maximum, consistent
+    with a stable March-2025 grid. Relevant to F4 and the cache's version bookkeeping.
+  - Also present: `PRISM_DATASET_VERSION: D2`, `PRISM_CODE_VERSION: 16.1-...`,
+    `PRISM_DATASET_CREATE_DATE: 20250914`. Remarks say the **4km grid is upscaled from the 800m
+    grid with a Gaussian filter** — 4km is derived, not independently modeled. (No effect on the
+    day boundary, which is a time convention, but worth knowing.)
+- **`.stn.csv` — the load-bearing finding for probe #1.** Layout: line 1 is a description
+  sentence, line 2 is the header `Station, Name, Longitude, Latitude, Elevation(m), Network,
+  station_id`, then 27,426 data rows. Example row: `ABEI, ABERDEEN, -112.8267, 42.9533, 1341,
+  AGRIMET, 1`.
+  - **There is no temperature value and no observation-time column.** `.stn.csv` is a station
+    *list* — id, name, location, source network — not the per-station daily values PRISM ingested.
+  - **This breaks the planned station-to-station comparison for probe #1**: there is no PRISM-side
+    value to match a re-aggregated hourly window against. Probe #1 must instead compare against the
+    **PRISM grid cell** at each station.
+  - The `Network` column (`AGRIMET`, …) and the network `Station` code (`ABEI`) identify the
+    source, but neither is a GHCNh id and `station_id` is a PRISM-internal integer — so mapping a
+    PRISM-listed station to an hourly source is its own step, not a direct id lookup.
+
+**Follow-up run (2026-08-27): `.xml` dumped, plus a second grid** (`tmax / us / 4km / 2024-07-15`).
+
+- **The `.xml` does not define `an91/r2112`.** The FGDC lineage/process step only says "created
+  via the PRISM modeling process," and the abstract is generic. The token appears **only** in
+  `.info.txt`, unglossed. Decoding of `91` and `r2112` stays inference; to confirm it we would
+  have to consult PRISM's own docs or email them (`prism_orders@nacse.org`). Store it verbatim.
+- **Release number is NOT capped at 8 — or is a different counter than gridCount.** The
+  2024-07-15 grid reports `PRISM_DATASET_RELEASE_NUMBER: 9`, while the 2025-03-09 grid reported
+  8. Requirements §2 asserts daily grids top out at 8 (and the `gridCount` service returns 1–8).
+  So either the cap is wrong, or `PRISM_DATASET_RELEASE_NUMBER` (in the package) and the
+  `gridCount` service value are **two different numbers**. **Do not assume they are equal.**
+  → carried to probe #4 (version signals), which must reconcile the two.
+- **Bonuses from the `.xml`:** units confirmed as `Degrees C` (range −100 to 100), corroborating
+  §2. The `<logic>` element points to PRISM's network list at
+  `https://www.prism.oregonstate.edu/documents/PRISM_datasets.pdf` and notes all station data are
+  quality-controlled by PRISM — useful for choosing day-boundary stations (probe #1).
+
+**Feeds back into requirements (flagged, not yet edited):** §2 (dataset-type token is a compound
+string, not an `AN`/`LT` enum; and the release-number-vs-gridCount question above) and §3
+(`prism_dataset_type` expected value; store the token verbatim).
+
+---
+
+## 1. The 12Z day boundary — requirements §9 #1
+
+**Question.** A PRISM "day" is the 24 hours ending at 12Z, not local midnight. How do `tmin` and
+`tmax` attribute to the labeled calendar date? Establish it against station observations, not from
+the docs.
+
+**Priority.** Highest. Nothing downstream is trustworthy until this is pinned.
+
+**Update (2026-08-27, from probe #0): the clean station-to-station plan is out.** `.stn.csv`
+lists stations but carries **no daily value**, so there is nothing on the PRISM side to match a
+re-aggregated hourly window against. The comparison target becomes the **PRISM grid cell** at the
+station location instead — noisier (interpolation is now in the loop), so it needs the discipline
+below to stay decisive. The rest of the approach stands.
+
+**Approach (station-to-station target superseded above; final design still pends).**
+- ~~Use the stations PRISM itself lists in each grid's `.stn.csv`, and pull their **hourly** obs
+  from **GHCNh** by station ID. Compare **station-to-station** against PRISM's own `.stn.csv`
+  value.~~ — not possible; `.stn.csv` has no value column.
+- Test three candidate windows for label D, all converted with **IANA timezone names** (so DST
+  and Arizona's non-observance are handled correctly): `W_local(D)` local midnight→midnight;
+  `W_12Z→D` (24 h ending 12Z on D); `W_12Z→D+1` (24 h ending 12Z on D+1).
+- **tmin is the main discriminator** — `W_local` and `W_12Z→D+1` overlap all afternoon, so tmax
+  rarely separates them; they diverge around the dawn minimum.
+- Stations: four across zones — one **Arizona** (`America/Phoenix`, a fixed-offset control), plus
+  `America/Denver`, `America/New_York`, `America/Los_Angeles`.
+- Window: two–four weeks **straddling the 9 March 2025 DST transition**, so the fixed-12Z vs
+  local-day hypotheses make visibly different predictions across the change.
+- Report not just the best window but **whether one window fits all stations or scatters** —
+  scatter would reveal that PRISM inherits per-station observation-time conventions rather than a
+  single global day definition, which matters for a GDD sum.
+
+**Status.** Resolved by the full sweep (see finding). Still to do: fold the result into
+`requirements.md` (close §9 #1, pin `prism_day_definition`) and build `tests/test_day_boundary.py`.
+
+**Finding (2026-08-27; n=21 dates, 1–21 March 2025; USCRN hourly vs PRISM 4 km cell).** A PRISM
+daily grid labeled with date D corresponds to the **24 hours ending at 12:00 UTC on D**
+(`W_12Z_end_D` = 12Z on D−1 → 12Z on D). That window won for every station and both elements, and
+it is the only one whose values move with PRISM day to day.
+
+| Station (zone) | element | best window MAE | next-best MAE | winner r |
+| --- | --- | --- | --- | --- |
+| Tucson, AZ (Phoenix, no DST) | tmax | **0.87** | 4.95 | 1.00 |
+| Tucson, AZ | tmin | **0.51** | 1.98 | 0.94 |
+| Boulder, CO (Denver) | tmax | **0.34** | 3.73 | 1.00 |
+| Boulder, CO | tmin | **0.97** | 2.58 | 0.96 |
+| Asheville, NC (New York) | tmax | **0.65** | 4.67 | 0.99 |
+| Asheville, NC | tmin | **1.06** | 1.45 | 0.96 |
+| Bodega, CA (Los Angeles) | tmax | **1.98** | 2.20 | 0.89 |
+| Bodega, CA | tmin | **0.43** | 0.69 | 0.95 |
+
+*(next-best window is `W_local` in every row; its r sits at 0.04–0.85.)*
+
+Reading of the result:
+- **The 12Z-ending-on-D convention holds across all four zones**, including Arizona, whose offset
+  never shifts — so PRISM imposes **one global day boundary**, it does not inherit a per-network
+  observation time. (Tested on four USCRN stations; a wider network mix would harden this.)
+- **Consequence for a consumer:** because the window ends at ~5–6 AM local, PRISM's value for date D
+  is drawn almost entirely from the **previous local calendar day's** weather — the afternoon high
+  in `W_12Z_end_D` is D−1's afternoon. This is the one-day offset §9 #1 warns about; `gddkit` must
+  attribute a PRISM date accordingly.
+- **The ~0.3–1 °C residual** for the winning window is expected — a point station versus a 4 km cell
+  (itself upscaled from 800 m), an elevation mismatch, and hourly binning — not a sign of the wrong
+  window. Bodega tmax has the narrowest margin (marine site, small diurnal range, so the windows
+  overlap more), but the winner is unambiguous by correlation there (0.89 vs 0.04).
+- **`prism_day_definition` (§3) is confirmed and can be made precise:** "24 h ending 1200Z on the
+  labeled date."
+
+**Reconfirmed across seasons and two years (2026-08-27).** A second sweep over 12 dates sampled
+from Jan/Mar/May/Jul/Sep/Nov of 2024 and 2025 (covering both DST directions) gave the same result:
+`W_12Z_end_D` won all eight station/element cases, MAE 0.4–1.6 °C, winner r 0.90–1.00. So the
+convention holds well beyond the single March window. (One tmax date, 2024-07-15, was skipped: its
+download budget was already spent on the earlier `.xml` inspection — see §2.)
+
+**Graduates to a test.** Once established, lock the result into `tests/test_day_boundary.py`, run
+against a fixture we build by hand — never the live service, and never a committed PRISM grid.
+
+---
+
+## 2. Rate-limit behavior on the wire — requirements §9 #2
+
+**Question.** Two parts:
+- (a) When PRISM refuses a second download of the same file within 24 hours, what HTTP status and
+  body come back? The client needs to detect a rejection rather than retry into it.
+- (b) Does a *failed* attempt count toward the two-downloads-per-file-per-24-hours cap? If it does,
+  even bounded retries spend the file's budget.
+
+**Danger.** Triggering the limit is the whole point of this probe, and it is the behavior that can
+escalate to an IP block. Run it only under the safety protocol in `README.md`.
+
+**Status.** Part (a) answered **incidentally** on 2026-08-27 — no deliberate rate-limit probe was
+run. Part (b) still open, and should NOT be tested deliberately (see below).
+
+**Finding (2026-08-27, tripped by accident and safely).** The day-boundary sweep requested
+`tmax/us/4km/2024-07-15` a third time in one day (the two `.xml` inspection runs had already
+fetched it twice), so PRISM refused it. One throwaway file, an identifiable User-Agent — the refusal
+was captured without risking anything further. Wire signature:
+- **HTTP 200** — a refusal is *not* a 4xx/429; the status code alone cannot detect it.
+- **`Content-Type: application/octet-stream`** — same as a real grid.
+- **`Content-Disposition` filename:** `prism_tmax_us_25m_20240715_error_msg_4.txt` — a `.txt` ending
+  in `_error_msg_<N>`, where a grid returns a `.zip`. **This is the reliable detection signal.**
+- **Body (189 bytes):** "You have tried to download the file prism_tmax_us_25m_20240715.zip more than
+  twice in one day (Pacific local time).  Note that repeated offenses may result in your IP address
+  being blocked."
+
+Consequences for the library:
+- **A 200 is not proof of success.** The client must confirm the payload is a zip (or that the
+  filename ends `.zip`, not `_error_msg…txt`) before treating it as a grid. Encoded already in
+  `_common.RateLimitRejection`; the probes record a refusal as a marker dated with the Pacific day,
+  which skips the file for the rest of that Pacific day and then expires on its own — so nothing
+  re-requests a refused file, and no one has to remember to clear a flag once the limit resets.
+- **The window is a *Pacific calendar day*, not a rolling 24 h.** §2's "twice in a 24-hour period"
+  should read "twice per Pacific-time calendar day" — the count resets at Pacific midnight.
+- **Part (b) still open (§9 #2b):** whether a *failed* attempt itself counts toward the cap is not
+  answerable from this incident (the two successful downloads already reached the cap of two). Do
+  **not** probe it deliberately — "repeated offenses" risk a block.
+
+---
+
+## 3. Normals endpoint and package contents — requirements §9 #6
+
+**Question.** Confirm the normals path `…/data/public/normals/<res>/<element>/<date>` against the
+live service: the exact syntax, whether a `region` segment applies, the delivered format (a COG
+grid package?), and the contents of the normals grid package — especially whether `.stn.csv` is
+present and what it means for a 30-year product rather than one dated model run.
+
+**Status.** Open — probe not yet written.
+
+**Finding.** _(date, observation, evidence, conclusion)_
+
+---
+
+## 4. Version signals and the provisional/stable threshold — requirements §9 #6
+
+**Question.** Confirm the two version services (`releaseDate` and `gridCount`) and the threshold the
+provisional/stable rule rests on: that the grid count tops out at 8 daily / 7 monthly and stops
+there, and that the release date stops advancing at the same point. Verify the syntax caveats too —
+`releaseDate` uses a single slash, and `gridCount` omits the resolution segment. Then pin the
+operational rule and the `provisional_boundary` cutoff to whatever the service actually does.
+
+**Already observed (probe #0, 2026-08-27):** the in-package `PRISM_DATASET_RELEASE_NUMBER` was
+**8** for 2025-03-09 and **9** for 2024-07-15 — above the "max 8 daily" the requirements assume.
+This probe must settle whether the package's release number and the `gridCount` service value are
+the same counter (and if so, what the true maximum is) before any stable/provisional rule keys on
+"the grid count is maxed."
+
+**Status.** Partly answered 2026-08-27 by reading the cached grids against the gridCount service
+(via `probe_version_signals.py`). The releaseDate service and provisional-grid behaviour are still
+to do.
+
+**Finding (2026-08-27; 64 cached grids across 2024–2025 vs the gridCount service).** The gridCount
+service and the in-package release number are **different counters**.
+- The **gridCount service returned 8 for all 64 grids** — every season, both years. So for these
+  stable grids gridCount sits at 8, the documented daily maximum. This supports keying a
+  stable/provisional rule on the *service* gridCount reaching 8.
+- The in-package **`PRISM_DATASET_RELEASE_NUMBER` disagreed in 5 of 64**: it was **9** for
+  `tmin 2024-07-15` (service said 8), and **absent entirely** from some grids (`tmin 2024-03-15`,
+  `2024-05-15`, whose `.info.txt` carries an older `PRISM_CODE_VERSION` 16.1-2022… and simply has no
+  release-number line).
+- **Conclusion:** take the update number (1–8) from the **gridCount service**, not from the
+  package's `PRISM_DATASET_RELEASE_NUMBER` — the package field can exceed 8 and is missing from some
+  grids. *(This reverses the probe #0 note that the in-package number could save a gridCount call —
+  it can't be trusted for that.)*
+- **Still to do for a full probe #4:** the releaseDate service (syntax and range form), and the
+  behaviour of a genuinely provisional recent grid, where gridCount should read < 8 and the release
+  date should still be advancing.

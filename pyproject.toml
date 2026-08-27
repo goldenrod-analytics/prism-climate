@@ -70,5 +70,8 @@ select = ["E", "F", "I", "UP", "B"]
 python_version = "3.11"
 strict = true
 
+# Collect tests only from tests/. The probes/ directory holds live probes against the PRISM
+# service (probe_*.py; see probes/README.md) that must never run in CI — this pins collection
+# away from them as a second guard on top of the probe_* naming.
 [tool.pytest.ini_options]
 testpaths = ["tests"]
