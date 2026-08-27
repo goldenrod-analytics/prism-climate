@@ -81,6 +81,30 @@ def gridcount_url(element: str, date: str, region: str = "us") -> str:
     return f"{PRISM_DATA_BASE}/gridCount/{region}/{element}/{date}"
 
 
+def releasedate_url(
+    element: str,
+    date: str,
+    res: str = "4km",
+    region: str = "us",
+    *,
+    date2: str | None = None,
+    as_json: bool = False,
+) -> str:
+    """Build a releaseDate metadata URL (docs/requirements.md §2).
+
+    Documented form: `…/get/releaseDate/<region>/<res>/<element>/<date>[/<date2>][?json=true]`.
+    Unlike gridCount, this one DOES carry a `<res>` segment. A second date makes it a range
+    (one call covers a whole season). This is a metadata service, not a grid download, so it does
+    not spend the twice-per-file-per-Pacific-day budget. The exact syntax — including the
+    single-slash caveat noted in §2 — is what probe_release_date.py verifies live."""
+    url = f"{PRISM_DATA_BASE}/releaseDate/{region}/{res}/{element}/{date}"
+    if date2 is not None:
+        url = f"{url}/{date2}"
+    if as_json:
+        url = f"{url}?json=true"
+    return url
+
+
 def _throttle() -> None:
     """Sleep so consecutive requests are at least MIN_INTERVAL_SECONDS apart."""
     global _last_request_time

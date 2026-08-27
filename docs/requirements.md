@@ -79,39 +79,59 @@ and `.stn.csv` are the strongest evidence of which model run produced a grid:
 | `.prj` | projection | yes |
 | `.stx`, `.tif.aux.xml` | grid statistics for GIS software | optional |
 
-**Version signal (using it is not optional).** A daily grid is re-modeled **8 times** (monthly: 7)
-over a rolling ~6-month window, then stabilizes — but a *time-series version bump can still move
-even nominally stable grids*. The Oct 2025 migration **removed the stability token**
+**Version signal (using it is not optional).** PRISM releases **8 versions of a daily grid over a
+~6-month window** (monthly grids: 7), then the grid stabilizes. PRISM states the schedule in every
+grid's `.xml`: a first version the day after the data date (D+1), a second four days later (D+5),
+and the rest at roughly the middle of each of the following six months (monthly grids skip the D+5
+step, hence 7). Even so, a *later reprocess can still move a nominally stable grid* — see the
+provisional rule below. The Oct 2025 migration **removed the stability token**
 (early/provisional/stable) from filenames; the same filename now maps to different bytes at
-different times with nothing in the name to say so. Two services are the replacement signal:
+different times with nothing in the name to say so. Two services are the replacement signal
+(verified live 2026-08-27, probes/findings.md §4):
 - **Release Date** — `…/get/releaseDate/<region>/<res>/<element>/<date>[/<date2>][?json=true]`.
-  Returns *data date, release date, element, grid count, data URL*; tab-delimited or JSON; single
-  grid **or a date range** (one call covers a whole season — use this). Populated **April 2014
-  forward** only; older → empty line.
+  Returns five fields per date — *data date, release date, element, grid count, data URL* — as
+  **space-delimited plain text**, one record per line, or as JSON when `?json=true` is appended. The
+  JSON is a **positional array**, not an object with named fields. A second date makes it a **range**
+  (one call covers a whole season — use this). It returns a populated row for **old dates too** (a
+  2010 date came back with a row, its release date a bulk-reprocess timestamp) — the earlier "empty
+  before April 2014" claim was wrong. A range whose end runs past the newest available date is
+  **refused, not truncated**: the body names the last valid day, so the newest available date (a
+  ~1-day publication lag) is discoverable and a range must be capped to it.
 - **Grid Count** — `…/get/gridCount/<region>/<element>/<date>`. Returns a single integer 1–8. The
   path has **no `<res>` segment** — the update number is identical across resolutions. **This
-  service is the authoritative update number.** Verified 2026-08-27 (probes/findings.md §4): it
-  returned 8 for every stable grid probed across 2024–2025. **Do not** read the update number from
-  the package's `PRISM_DATASET_RELEASE_NUMBER` field instead — that is a *different* counter (it read
-  9 on one grid, and is absent from some older grids), so the service value and the package field are
-  not interchangeable.
-- *Syntax caveats (checked live 2026-08-27):* gridCount omits the resolution segment and returned a
-  bare integer as documented. The releaseDate service and its date-range form are still to verify
-  (probes/findings.md §4).
+  service is the authoritative update number**: it returned 8 for every stable grid probed across
+  2024–2025, and it matched the version numbers 1 and 2 on freshly-released provisional grids. **Do
+  not** read the update number from the package's `PRISM_DATASET_RELEASE_NUMBER` field instead — that
+  field agrees with the service on current-code (16.2) grids but drifts on older vintages (it read 9
+  on one 2024 grid and is absent from others), so the two are not interchangeable.
 
-**What "provisional" means — definition still to be pinned (the open-decisions list, §9).** Before the migration, PRISM's
-filenames carried an explicit `early` / `provisional` / `stable` token. The Oct 2025 migration
-removed it, and **PRISM publishes no replacement formula** — so the library must define the boundary
-itself from the two signals it does have: the grid count (the update number, 1–8 daily / 1–7
-monthly) and the release date. **Proposed operational rule, to confirm against the live service
-before code relies on it:** a grid is *stable* once its update number has reached its maximum (8
-daily / 7 monthly) **and** its data date is more than six months old with a release date that is no
-longer advancing; until both hold it is *provisional* — still inside the ~6-month revision window and
-subject to change. Because the rule keys on "more than six months old," the stable/provisional
-boundary is a **moving cutoff** that tracks today's date (roughly today − 6 months), not a fixed one.
-**PLACEHOLDER — confirm with a probe against the live service (see the open-decisions list, §9):** that the update number really does top out at 8
-(7 monthly) and stop there, and that the release date stops advancing at the same point; adjust the
-rule to whatever the service actually does.
+**What "provisional" means — established (probes/findings.md §4).** Before the migration, PRISM's
+filenames carried an explicit `early` / `provisional` / `stable` token; the Oct 2025 migration
+removed it. But the schedule behind that token is not secret — PRISM states it in every grid's
+`.xml` (quoted above): 8 daily versions (7 monthly) released over a ~6-month window. **The grid
+count is that version number**, so the rule is simply:
+
+- A grid is **provisional** while its grid count is below the maximum (8 daily / 7 monthly) — still
+  on the version climb, inside the revision window, and subject to change.
+- A grid is **stable** once the grid count reaches the maximum.
+
+The library exposes the boundary as a **queried date, not a hardcoded window**: the
+stable/provisional cutoff is the newest data date currently at the maximum count. A releaseDate walk
+on 2026-08-27 put that cutoff at 2026-01-31 — about seven months back. That confirms PRISM's
+schedule but shows its "six-month" figure is approximate: the count reached its maximum nearer seven
+months, and the grids six months old were still at count 7. So **hardcoding six months would
+misclassify grids near the boundary** — query the service for the cutoff instead. (This is what the
+`provisional_boundary` call in the version-awareness requirement, F4, returns.)
+
+Two cautions the schedule prose alone would miss, both confirmed live:
+- **A stable grid can still be re-released.** The release date advances daily on recent grids, and
+  it is re-stamped even on matured grids when PRISM reprocesses in bulk (the 2010 and 2020 grids
+  share a Dec-2024 release; the Jan-2026 grids share a Jul-2026 one). So *stable* means "off the
+  version climb," not "frozen." Cache staleness is therefore decided by comparing the stored release
+  date against the live one — never by the grid count alone.
+- **The count comes from the service, not the package.** The package's `PRISM_DATASET_RELEASE_NUMBER`
+  agrees with the service on current-code (16.2) grids but drifts on older vintages, so it is not a
+  substitute (see the Grid Count bullet above).
 
 **Rate limits — a hard architectural constraint.** Download activity is
 continuously monitored. **If a file is downloaded twice in one Pacific-time calendar day, no further
@@ -148,10 +168,12 @@ the set, so they are flagged for a probe against the live service (the open-deci
 
 **Day boundary — established.** A PRISM "day" is the 24 hours **ending at 12Z on the labeled date**,
 not local midnight (~5–6 AM Mountain). Established empirically against station observations, not
-inferred from docs (verified 2026-08-27; probes/findings.md §1). Because that window ends in
-the local pre-dawn, a grid dated D is drawn almost entirely from the **previous local calendar
-day's** weather — a one-day offset that can silently shift a GDD accumulation, so tmin/tmax must be
-attributed with this in mind.
+inferred from docs (verified 2026-08-27; probes/findings.md §1). PRISM's own package `.xml` states
+the same convention in words — *"A day is defined as 1200 UTC-1200 UTC and labeled as the ending
+day"* (probes/findings.md §4) — so the station finding and PRISM's metadata agree. Because that
+window ends in the local pre-dawn, a grid dated D is drawn almost entirely from the **previous local
+calendar day's** weather — a one-day offset that can silently shift a GDD accumulation, so tmin/tmax
+must be attributed with this in mind.
 
 **30-year normals** (current period 1991–2020) are a **supported product** (F8), delivered as the
 same COG grid-package `.zip` under the same naming scheme, but with three differences from the
@@ -479,6 +501,19 @@ BIL); the releaseDate path uses a single slash.
   `PRISM_DATASET_RELEASE_NUMBER` is a *different*, sometimes-absent counter that must not be used for
   it. Folded into the version-signal facts (the verified-facts section, §2) and the `prism_grid_count`
   attr (the data contract, §3). Evidence: probes/findings.md §4.
+- **The releaseDate service and the provisional/stable rule** — the releaseDate service returns a
+  five-field row per date (space-delimited text, or JSON as a positional array; single date or a
+  range in one call) and is populated for old dates too. Walking it across recent months, the grid
+  count climbs like a monthly odometer to its maximum of 8 at ~6–7 months old — matching the schedule
+  PRISM states in every grid's `.xml` (8 daily versions: D+1, D+5, then ~monthly; 7 monthly). So the
+  rule is *provisional while the grid count is below the maximum, stable once it reaches it*, and the
+  boundary is the newest data date at the maximum — a **queried date, not a hardcoded six months**
+  (which would misclassify grids near the boundary). A grid-download double-check on two provisional
+  grids confirmed the package fields line up with the services, and PRISM's `.xml` also states the
+  12Z day boundary in words. Folded into the version-signal facts and the "what provisional means"
+  block (the verified-facts section, §2). Evidence: probes/findings.md §4. *Still open:* whether a
+  stable grid's release date can still advance in a future bulk reprocess is handled by the
+  release-date staleness check, not assumed away.
 
 **Blocking TODOs (currently open):**
 1. **Cache format** (scale & cache, §5): a directory of zips + manifest, extracted COGs + JSON, or a
@@ -490,17 +525,15 @@ BIL); the releaseDate path uses a single slash.
    dates predate the purchase order, separable from the PyPI upload; hold the substantive PyPI release
    until after the current engagement (`distribution-options.md`). A real, minimal, tested `0.1.0`
    claims the name early — **not** a placeholder squat.
-4. **Probe pass — the normals endpoint and the rest of the version signals.** Verify the normals
-   endpoint against the live service: a dedicated path `…/data/public/normals/<res>/<element>/<date>`
-   appears to exist (distinct from `/data/get/`), covering daily/monthly/annual at 800m/4km for the
-   seven standard variables plus the four solar variables (the verified-facts section, §2). Confirm
-   the syntax, the delivered format (COG package?), whether a `region` segment applies, and the
-   **normals grid-package contents** (the normals table, §2) from one live download. Then finish the
-   version-signal work the gridCount check began (see the resolved list above): verify the
-   **releaseDate service** (syntax and date-range form), and confirm the **provisional/stable
-   threshold** on a genuinely provisional recent grid — that the grid count climbs to its maximum and
-   the release date stops advancing together — then pin the operational rule and the
-   `provisional_boundary` cutoff (F4) to whatever the service does.
+4. **Probe pass — the normals endpoint.** (The version-signal half of this item is now resolved —
+   see the "Resolved by the probes" list above.) Verify the normals endpoint against the live
+   service: a dedicated path `…/data/public/normals/<res>/<element>/<date>` appears to exist
+   (distinct from `/data/get/`), covering daily/monthly/annual at 800m/4km for the seven standard
+   variables plus the four solar variables (the verified-facts section, §2). Confirm the syntax, the
+   delivered format (COG package?), whether a `region` segment applies, and the **normals
+   grid-package contents** (the normals table, §2) from live downloads — including the normals period
+   and version fields the provenance attrs need (§3) and the least-documented solar-variable units
+   (§2). This is the last probe before the doc is ready for sign-off.
 
 **Still needs Tim:**
 5. **Confirm the output shape** before either package's code depends on it (the data contract, §3).

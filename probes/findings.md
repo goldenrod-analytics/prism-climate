@@ -231,9 +231,11 @@ This probe must settle whether the package's release number and the `gridCount` 
 the same counter (and if so, what the true maximum is) before any stable/provisional rule keys on
 "the grid count is maxed."
 
-**Status.** Partly answered 2026-08-27 by reading the cached grids against the gridCount service
-(via `probe_version_signals.py`). The releaseDate service and provisional-grid behaviour are still
-to do.
+**Status.** The gridCount half was answered 2026-08-27 by reading the cached grids against the
+gridCount service (via `probe_version_signals.py`). The releaseDate service and the boundary walk
+were answered 2026-08-27 by `probe_release_date.py` (see the second finding below). Still open: a
+grid-download double-check that reads `.info.txt` on a stable and a provisional grid to confirm the
+derived rule against the real packages.
 
 **Finding (2026-08-27; 64 cached grids across 2024–2025 vs the gridCount service).** The gridCount
 service and the in-package release number are **different counters**.
@@ -248,6 +250,133 @@ service and the in-package release number are **different counters**.
   package's `PRISM_DATASET_RELEASE_NUMBER` — the package field can exceed 8 and is missing from some
   grids. *(This reverses the probe #0 note that the in-package number could save a gridCount call —
   it can't be trusted for that.)*
-- **Still to do for a full probe #4:** the releaseDate service (syntax and range form), and the
-  behaviour of a genuinely provisional recent grid, where gridCount should read < 8 and the release
-  date should still be advancing.
+- **Reconfirmed 2026-08-27** by re-running `probe_version_signals.py` over the current cache (63
+  grids). The **gridCount service read 8 for every grid** — never 9. The only 9 anywhere is the
+  package field on `tmin 2024-07-15`; four more grids (`tmax`/`tmin` 2024-03-15 and 2024-05-15) have
+  no package release-number line at all. So the sole "9" is in-package, not the service.
+**Finding (2026-08-27; the releaseDate service and a full boundary walk, via
+`probe_release_date.py`).** Metadata calls only — no grids downloaded, no download budget spent.
+
+**How the service answers.**
+- **Path.** `…/get/releaseDate/<region>/<res>/<element>/<date>` for one date;
+  append `/<date2>` for a range; append `?json=true` for JSON. It carries a `<res>` segment
+  (unlike gridCount). Single slashes throughout; the range's two dates are joined by one slash.
+  Every form worked as written.
+- **Wire format — two corrections to §2.** The non-JSON body is **space-delimited, not
+  tab-delimited**: one record per line, five positional fields in this order —
+  `data_date  release_date  element  grid_count  data_url`. Example:
+  `2020-06-15 2024-12-17 tmax 8 https://…/us/4km/tmax/20200615`. The **JSON form is a positional
+  array, not an object with named keys**: `["2020-06-15","2024-12-17","tmax","8","https://…"]`, and
+  a range is a list of such arrays. So a parser reads by position, not by field name.
+- **The "empty before April 2014" claim in §2 is wrong.** A 2010-06-15 request returned a full row
+  (`2010-06-15 2024-12-18 tmax 8 …`), not an empty line. Old dates are populated; their release
+  date is a bulk-reprocess timestamp (2010 and 2020 grids both read Dec 2024). Drop the
+  "populated April 2014 forward only; older → empty" language.
+- **A range past the last available date is refused, not truncated.** A range ending 2026-08-27
+  returned a 200 whose body read `Invalid date: 20260827 / Valid day ranges for the given month are
+  1 to 26` — so the newest available tmax date was **2026-08-26**, a ~1-day publication lag, and the
+  caller must cap a range to the last available day (the probe now discovers that cap from this
+  message and retries).
+
+**The boundary walk (data date → grid count, as observed on 2026-08-27).** One releaseDate range
+per month across 2026 gave a clean monotonic staircase:
+
+| data date | grid count |
+| --- | --- |
+| Jan 2026 | 8 |
+| Feb 2026 | 7 |
+| Mar 2026 | 6 |
+| Apr 2026 | 5 |
+| May 2026 | 4 |
+| Jun 2026 | 3 |
+| Jul 2026 – Aug 22 | 2 |
+| Aug 23 – Aug 26 | 1 |
+
+So the grid count is essentially **a monthly counter of a date's age**: `count ≈ min(8, months_old
++ 1)`, incremented by a monthly reprocessing pass, reaching the maximum of 8 at **~7 months old**,
+then stopping. The **gridCount service agreed** with the count in the releaseDate row (8 for
+2020-06-15; 2 for 2026-08-13).
+
+**The release date moves in two regimes** — and this is the part the grid count alone does not
+capture:
+- **Recent grids** (roughly the last month, here ≈ Jul 27 onward) get a **daily provisional
+  release**: the release date is about `data_date + 5 days` and advances every day (e.g. data
+  2026-08-13 → release 2026-08-18; data 2026-08-22 → release 2026-08-27).
+- **Older grids** are stamped with a **monthly batch date** (2026-07-19, 2026-07-31 in this
+  snapshot). Even the count-8 January grids carry 2026-07-31 — the most recent monthly batch
+  re-released them. Long-stable grids (2010, 2020) carry an older bulk-reprocess date (Dec 2024).
+  So a grid's release date can still change *after* its count has maxed, when a bulk reprocess
+  touches it — exactly the "even nominally stable grids can move" risk §2 warns about.
+
+**Derived rule (proposed — pending the grid-download double-check).**
+- **Provisional vs stable is the grid count.** count < 8 (daily) → provisional, still in the
+  monthly climb and subject to change; count = 8 → stable. This is cleaner and more reliable than
+  §2's three-part "count maxed AND older than six months AND release date settled" — the count
+  already encodes the age, and it maxes at ~7 months, so a hardcoded six-month window would
+  misclassify the Feb grids (six months old, count 7, still provisional).
+- **The stable/provisional boundary date** (what the version-awareness requirement wants the
+  library to expose) = **the newest data date currently at count 8** — 2026-01-31 as of today.
+  Anything after it is provisional. One releaseDate range walk computes it exactly, so no six-month
+  guess is hardcoded.
+- **Cache staleness is the release date, separately.** To decide whether a *cached* grid's bytes
+  are stale, compare its stored release date against the live releaseDate value; if it advanced,
+  re-fetch — even at count 8. The count classifies; the release date detects a re-release. Both
+  ride in the same releaseDate row, so one range call gets both for a whole season.
+
+**Still to do (the double-check):** download a genuinely provisional recent grid (count 1–2) and a
+stable one (count 8) and read their `.info.txt` — confirm the create date and dataset-type fields
+line up with the service's release date and count, so the rule rests on the real packages and not
+the services alone.
+
+**Feeds back into requirements (flagged, not yet edited):** §2 version-signal facts (space- not
+tab-delimited; JSON is a positional array; drop the "empty before April 2014" claim; simplify the
+provisional/stable rule to key on grid count with the boundary queried, not a six-month window) and
+the version-awareness requirement's `provisional_boundary` (define it as the newest count-8 data
+date).
+
+**Finding (2026-08-27; the grid-download double-check — two provisional grids read against the
+rule).** Downloaded two recent provisional `tmax` grids (one download each) and checked their
+packages against what the services reported.
+
+- **`tmax 2026-08-26` (grid count 1).** Package `PRISM_DATASET_RELEASE_NUMBER: 1` — matches the
+  service. Created 2026-08-27, which is the day after the data date (D+1); the releaseDate service
+  gave the same release date, 2026-08-27. So version 1 is the D+1 release.
+- **`tmax 2026-08-13` (grid count 2).** Package `PRISM_DATASET_RELEASE_NUMBER: 2` — matches the
+  service. Created 2026-08-18, five days after the data date (D+5); the releaseDate service gave
+  2026-08-18. A field absent from the count-1 grid appears here — `PRISM_DATASET_RELEASE_HISTORY:
+  2026-08-14 03:39:00` — recording the earlier D+1 release. So the package keeps a release-history
+  line once a grid has been re-released.
+- **The package release number matches the service for both provisional grids.** So the drift
+  recorded above (the 9 on `tmin 2024-07-15`, and the missing field on the 2024-03/05 grids) is a
+  property of the **older `PRISM_CODE_VERSION` 16.1 vintages**; the current-code (16.2) packages
+  carry a release number that agrees with the service. Take the count from the service regardless —
+  it is the one counter that is uniform across vintages.
+
+**The package `.xml` states the version schedule authoritatively — this closes the PLACEHOLDER the
+requirements left on the provisional/stable rule.** The FGDC `<supplinf>` element reads: *"A total
+of eight versions of a daily grid are released over a six-month period: A first version the
+following day (D+1), a second version four days later (D+5), and successive versions at
+approximately the middle of the following six months. Monthly grid versions follow the same
+progression, except no D+5 version, for a total of seven."* This matches the observed staircase
+exactly: count 1 is the D+1 release, count 2 is the D+5 release, and counts 3–8 are the roughly
+monthly batches (the 2026-07-19 / 2026-07-31 release dates in the walk above), reaching the maximum
+of 8 at about six to seven months old.
+
+**The `.xml` also states the day boundary in PRISM's own words (corroborates §1).** The same
+`<supplinf>` reads: *"A day is defined as 1200 UTC-1200 UTC and labeled as the ending day (e.g., 5
+January covers the period 1200 UTC 4 January - 1200 UTC 5 January)."* PRISM's metadata and the
+empirical station finding now agree on the 12Z-ending-on-the-labeled-date convention.
+
+**New `.info.txt` fields on current-code packages** (not present on the 2024–2025 vintages):
+`PRISM_SOURCE_FILENAME` and `PRISM_SOURCE_CREATE_DATE` (the 800m source grid, replacing the older
+single `PRISM_DATASET_FILENAME` source line), and `PRISM_DATASET_RELEASE_HISTORY` once a grid has
+been re-released. Units are confirmed `Degrees C` in the `.xml`. Terms: `<useconst>` requires
+acknowledgment of the PRISM Group and `<accconst>` reads "Access pursuant to license agreement" —
+both bear on the still-open question of whether a real grid may be committed as a test fixture.
+
+**Conclusion — the rule is confirmed.** A daily grid is *provisional* while its grid count is below
+8 (7 monthly) and *stable* once the count reaches the maximum. The library's stable/provisional
+boundary is the newest data date currently at count 8 (2026-01-31 as of today). The release date is
+a separate, finer signal: it advances with each version and can move even a matured grid if PRISM
+reprocesses it, so cache staleness is decided by comparing the stored release date against the live
+one — not by the count alone.
