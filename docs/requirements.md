@@ -482,7 +482,7 @@ different thing from a test, and the two live in different places:
 - **A test** asks "does our code do what we intend?" It runs against synthetic fixtures with no
   network, runs in CI on every push, and ships in the source distribution. Tests live in `tests/`.
 
-The one crossing point: the day-boundary probe establishes the hours -> day conversion (which time zone?) once against station observations, and that fact then becomes a test that ensures that the delivered grid carries the day-definition used by PRISM and PRISM's own date label (`tests/test_day_boundary.py`). 
+The one crossing point: the day-boundary probe establishes the hours -> day conversion (which time zone?) once against station observations, and that fact then becomes a test that ensures that the delivered grid carries the day-definition used by PRISM and PRISM's own date label (`tests/test_day_boundary.py`).
 
 Note: When a probe closes a question here, we fold the answer into this
 document — a finding left only in `probes/findings.md` is a decision few users will see.
