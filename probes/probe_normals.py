@@ -20,7 +20,7 @@ The static mirror has no twice-per-day rate limit, but we still pace and identif
     uv run python probes/probe_normals.py                        # tmin monthly 202005, 4km
     uv run python probes/probe_normals.py 20200501 tmin daily    # a daily normal
     uv run python probes/probe_normals.py 2020     tmin monthly  # the annual normal (bare year)
-    uv run python probes/probe_normals.py 202007   soltotal monthly 800m  # a solar normal (800m only)
+    uv run python probes/probe_normals.py 202007 soltotal monthly 800m  # solar, 800m only
 
 It prints what it found and writes nothing. Copy the facts into probes/findings.md §3.
 """
@@ -89,7 +89,9 @@ def inspect(result: Fetched) -> None:
                 _report_stn_csv(name, zf.read(name).decode("utf-8", errors="replace"))
 
         if not any(n.lower().endswith(".stn.csv") for n in names):
-            print("\nNo .stn.csv in the normals package — record that (it differs from time-series).")
+            print(
+                "\nNo .stn.csv in the normals package — record that (it differs from time-series)."
+            )
 
 
 def main() -> None:

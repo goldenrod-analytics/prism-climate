@@ -23,7 +23,8 @@ PRISM_DATA_BASE = "https://services.nacse.org/prism/data/get"
 # /data/public/normals path was retired in the Oct 2025 migration, and the current web-service PDF
 # says normals are FTP/website only). They are served over anonymous FTP at prism.oregonstate.edu,
 # mirrored over HTTPS at data.prism.oregonstate.edu, under:
-#   /normals/<region>/<res>/<variable>/<timestep>/prism_<var>_<region>_<resToken>_<period>_avg_30y.zip
+#   /normals/<region>/<res>/<variable>/<timestep>/
+#     prism_<var>_<region>_<resToken>_<period>_avg_30y.zip
 # where <period> uses 2020 as a placeholder year: daily 2020MMDD, monthly 2020MM, annual 2020 (the
 # annual file lives in the monthly/ directory). This static mirror has no twice-per-day web-service
 # rate limit, but we still pace and identify ourselves.
@@ -195,7 +196,8 @@ def fetch_static(url: str, *, timeout: float = 120.0) -> Fetched:
     That mirror is a static file server: the filename is in the URL, not a Content-Disposition
     header, and the twice-per-file-per-Pacific-day web-service rate limit does not apply here. So
     unlike fetch(), this derives the filename from the URL and does not check for a rate-limit
-    rejection. It is still paced and identified. Raises ProbeFetchError on any non-200 (no retry)."""
+    rejection. It is still paced and identified. Raises ProbeFetchError on any non-200
+    (no retry)."""
     _throttle()
     response = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout)
     if response.status_code != 200:
