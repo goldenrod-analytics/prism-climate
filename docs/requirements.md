@@ -444,11 +444,10 @@ different thing from a test, and the two live in different places:
 - **A test** asks "does our code do what we intend?" It runs against synthetic fixtures with no
   network, runs in CI on every push, and ships in the source distribution. Tests live in `tests/`.
 
-The one crossing point: the day-boundary probe establishes the hours -> conversion (which time zone?) once against station observations, and that fact then becomes a test that guards against regressions
-(`tests/test_day_boundary.py`), run against a hand-built fixture rather than the live service. When
-a probe closes a question here, fold the answer into this
-document in the same change — a finding left only in `probes/findings.md` is a decision no reader of
-the requirements will see.
+The one crossing point: the day-boundary probe establishes the hours -> day conversion (which time zone?) once against station observations, and that fact then becomes a test that ensures that the delivered grid carries the day-definition used by PRISM and PRISM's own date label (`tests/test_day_boundary.py`). 
+
+Note: When a probe closes a question here, we fold the answer into this
+document — a finding left only in `probes/findings.md` is a decision few users will see.
 
 **Settled (record, don't reopen):**
 - **All-PRISM** data source — no URMA or other source (the non-goals, §8).
@@ -464,8 +463,10 @@ BIL); the releaseDate path uses a single slash.
   correlation 0.90–1.00). Because it ends near 5–6 AM local, the value is drawn almost entirely from
   the **previous local calendar day's** weather — a one-day offset a consumer must respect. Folded
   into "Day boundary — established" (the verified-facts section, §2) and the `prism_day_definition`
-  attr (the data contract, §3). *Still to do:* the regression test `tests/test_day_boundary.py`
-  (build sequence, §11). Evidence: probes/findings.md §1.
+  attr (the data contract, §3). *Still to do:* `tests/test_day_boundary.py` — a small format check
+  that a decoded grid carries the `prism_day_definition` string and keeps PRISM's own date label
+  (the library records the boundary, it does not compute one). Build sequence, §11. Evidence:
+  probes/findings.md §1.
 - **The rate-limit rejection on the wire** — a refusal is **HTTP 200** with a
   `<gridname>_error_msg_<N>.txt` filename (not a `.zip`), and the cap is **two downloads per
   Pacific-time calendar day**. Folded into "Rate limits" and "How a refusal looks on the wire" (the
@@ -548,7 +549,7 @@ prism-climate/                     # repo: goldenrod-analytics/prism-climate  (p
 │   ├── test_normalize.py          # contract: dims, units, NaN, provenance attrs
 │   ├── test_cache.py              # hit never hits network; staleness logic
 │   ├── test_subset.py
-│   └── test_day_boundary.py       # the established 12Z alignment (§2) — must pass before output is trusted
+│   └── test_day_boundary.py       # format check: output stamps prism_day_definition + keeps PRISM's date label (§2)
 ├── probes/                        # live probes against PRISM — NOT shipped, NOT run in CI (§9)
 │   ├── README.md                  # what a probe is vs. a test; the fetch-safety protocol
 │   ├── findings.md                # dated record of what each probe established → folds into §9
@@ -611,8 +612,9 @@ changing which grid vintage a user reads changes their numbers with nothing in t
    start — a broken sdist discovered at release time is expensive.
 5. Build inside-out: `_endpoints` → `_fetch` + `_cache` → `_package` → `_normalize` → `_subset`,
    with the releaseDate/gridCount version logic early (cheap, no big downloads).
-6. Lock the established 12Z day boundary (the verified-facts section, §2) into `test_day_boundary.py`
-   against a hand-built fixture before trusting output.
+6. Add `test_day_boundary.py` against a hand-built fixture: a format check that a decoded grid stamps
+   `prism_day_definition` (the established 12Z boundary, the verified-facts section, §2) and keeps
+   PRISM's own date label — the library records the boundary, it does not compute one.
 7. Ship a real, minimal, tested `0.1.0` (tag `v0.1.0`) to claim the name — **not** a placeholder
    squat; run the TestPyPI dry run before real PyPI. Defer the substantive release + announcement
    until after the current engagement (the release-timing item, §9). Tim reviews plan and code.
