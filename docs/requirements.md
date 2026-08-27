@@ -160,11 +160,12 @@ than defaulting.
 | `ppt` | precipitation | mm |
 | `tmin`, `tmax`, `tmean`, `tdmean` | air / dewpoint temperature | °C |
 | `vpdmin`, `vpdmax` | vapor pressure deficit | hPa |
-| `soltotal`, `solclear`, `solslope` *(normals only)* | solar radiation | MJ m⁻² day⁻¹ — **verify live (§9)** |
-| `soltrans` *(normals only)* | atmospheric transmittance | unitless (0–1) — **verify live (§9)** |
+| `soltotal`, `solclear`, `solslope` *(normals only)* | solar radiation | MJ m⁻² day⁻¹ — verified 2026-08-27 (probes/findings.md §3) |
+| `soltrans` *(normals only)* | atmospheric (mean effective cloud) transmittance | unitless (0–1); the PRISM unit field reads `none` — verified 2026-08-27 (probes/findings.md §3) |
 
-The four solar variables exist **only** as normals (F8). Their units are the least-documented of
-the set, so they are flagged for a probe against the live service (the open-decisions list, §9) rather than asserted.
+The four solar variables exist **only** as normals (F8), and **only at 800m** — they are not offered
+at 4km. Their units, the least-documented of the set, were read from live normals downloads on
+2026-08-27 and match the values above (probes/findings.md §3).
 
 **Day boundary — established.** A PRISM "day" is the 24 hours **ending at 12Z on the labeled date**,
 not local midnight (~5–6 AM Mountain). Established empirically against station observations, not
@@ -176,27 +177,39 @@ calendar day's** weather — a one-day offset that can silently shift a GDD accu
 must be attributed with this in mind.
 
 **30-year normals** (current period 1991–2020) are a **supported product** (F8), delivered as the
-same COG grid-package `.zip` under the same naming scheme, but with three differences from the
-time-series data:
-- **Separate endpoint** — a dedicated normals path, `…/data/public/normals/<res>/<element>/<date>`,
-  not the `/data/get/` time-series service (verify the exact syntax live — the normals probe pass in the open-decisions list, §9).
+same COG grid-package `.zip`, but reached and keyed differently from the time-series data (verified
+2026-08-27, probes/findings.md §3):
+- **Not on the web service — FTP/HTTPS only.** Normals are **not** available through the `/data/get/`
+  web service. (The retired v1 service had a `/data/public/normals/` path; the Oct 2025 migration
+  removed it, and the current web-service doc says outright that normals are FTP/website only.) They
+  come from PRISM's anonymous FTP at `prism.oregonstate.edu`, mirrored over HTTPS at
+  `data.prism.oregonstate.edu` — a static file server, so a plain HTTPS GET works with no FTP client.
+  Path: `…/normals/<region>/<res>/<variable>/<timestep>/prism_<var>_<region>_<resToken>_<period>_avg_30y.zip`.
+  This mirror has **no twice-per-day rate limit** (that limit belongs to the web service), but the
+  fetch discipline still applies — pace, identify, serial (§6).
 - **A larger variable set** — the seven standard variables **plus four solar variables**
-  (`soltotal`, `solslope`, `solclear`, `soltrans`) that exist *only* as normals, for region `us`.
-- **Keyed by month or day, not a calendar date** — timesteps are monthly and daily (annual to
-  confirm); there is no year. Being **static releases**, normals carry no provisional-revision state,
-  so the releaseDate/gridCount machinery does not apply.
+  (`soltotal`, `solslope`, `solclear`, `soltrans`) that exist *only* as normals, for region `us`, and
+  **only at 800m** (the solar variables are not offered at 4km).
+- **Keyed by a 2020 placeholder year, at daily or monthly timestep.** The period token uses 2020 as a
+  stand-in year: daily `2020MMDD`, monthly `2020MM`, annual `2020`. Timesteps are **daily and monthly**
+  only — there is no `annual` directory; the annual normal is the bare-year file inside the `monthly/`
+  directory. (Corrects the earlier "keyed by month or day, not a calendar date.")
+- **Static within a vintage, but occasionally re-released.** Normals carry no grid count, no release
+  number, and no releaseDate entry, so the provisional/stable machinery does not apply and a cached
+  normal never needs a network staleness check. They are not frozen forever, though: PRISM re-cuts the
+  whole product occasionally (the 2024 temperature normals *superseded* a December 2022 release).
+  Provenance records the vintage the package declares (§3); the library does not synthesize a version
+  or poll for one.
 
-**Normals grid-package contents** — the FTP/formats docs describe normals as the same COG grid
-package, so contents should mirror the time-series table above, with the provenance files differing
-because a normal is a 30-year product, not one dated model run. **Confirm against a live normals
-download (the normals probe pass, §9):**
+**Normals grid-package contents** — the same COG grid package as the time-series data (verified
+2026-08-27, probes/findings.md §3), with two differences that matter for provenance:
 
 | File | Contents | Keep |
 | --- | --- | --- |
 | `.tif` | the COG raster (30-year normal) | yes |
-| `.info.txt` | internal PRISM parameters, incl. the normals period (e.g. 1991–2020) | yes — provenance |
-| `.stn.csv` | stations informing the normal — **presence/meaning to verify** (not a single dated run) | verify |
-| `.xml` | FGDC metadata | yes |
+| `.info.txt` | internal PRISM parameters, incl. `PRISM_DATASET_VERSION` (the normals vintage). **The 1991–2020 period is *not* a plain field here** — read it from the `.xml` | yes — provenance |
+| `.stn.csv` | station list (no per-station values) — **present only on the *monthly* normal; absent from daily and annual** | yes, on monthly |
+| `.xml` | FGDC metadata — carries the period (`<timeperd>`) and units | yes |
 | `.prj` | projection | yes |
 | `.stx`, `.tif.aux.xml` | grid statistics for GIS software | optional |
 
@@ -239,14 +252,17 @@ exact grids that produced it. That property is the point; protect it.
 
 **The normals case (F8).** A 30-year normal is not a dated model run, so the two attrs that track
 PRISM's re-modeling do not apply. For normals, replace `prism_release_date` and `prism_grid_count`
-with the two below; every other attr keeps its meaning, and `prism_dataset_type` is `"normals"`
-rather than a time-series token like `an91/r2112` (the verified-facts section, §2) — confirm the
-normals `.info.txt` field on the normals probe pass (the open-decisions list, §9).
+with the two below; every other attr keeps its meaning. Note `prism_dataset_type` is **not** the bare
+`"normals"` — the `PRISM_DATASET_TYPE` token is compound and varies by product (e.g.
+`"an91/r2207h, normals/9120.b"` for the temperature normals, `"an81/r2103h"` for the older solar
+normals, which carry *no* `normals` segment at all). Store it verbatim as in the time-series case; do
+**not** rely on it to detect a normal — the reliable markers are the `_avg_30y` filename and the
+`/normals/` path (probes/findings.md §3).
 
 | attr | value |
 | --- | --- |
-| `prism_normals_period` | the 30-year period, e.g. `"1991-2020"` |
-| `prism_normals_version` | PRISM's normals product version, read from the package metadata — **confirm the exact field with a probe against the live service (§9)** |
+| `prism_normals_period` | the 30-year period, e.g. `"1991-2020"` — read from the `.xml` `<timeperd>` (there is no plain `.info.txt` period field) |
+| `prism_normals_version` | the normals vintage, read from the package's `PRISM_DATASET_VERSION` (e.g. `"M5"` for the 2024 temperature normals, `"M3"` for the 2021 solar normals) |
 
 **Boundary note:** `gddkit` leaves the day-boundary definition to its caller — it accepts whatever daily
 tmin/tmax it's given. So PRISM's 12Z day definition — now established (the verified-facts section, §2)
@@ -292,11 +308,11 @@ the scale & cache section (§5).
 provenance rather than discarding on unpack.
 
 **F8 — Fetch 30-year normals.** Retrieve PRISM normals (current period 1991–2020) for a variable, at
-daily / monthly / annual timestep and 800m or 4km, and decode them to the same contract (the data
-contract, §3). Normals come from PRISM's separate normals endpoint (the verified-facts section, §2),
-not the time-series service, and are
-static releases — so the provisional/version logic (F4) does not apply; provenance records the
-normals period and product version in place of a release date / grid count.
+daily or monthly timestep (the annual normal is the bare-year file in the monthly set) and 800m or
+4km — with the four solar variables available only at 800m — and decode them to the same contract
+(the data contract, §3). Normals come from PRISM's **FTP/HTTPS mirror**, not the web service (the
+verified-facts section, §2), and are static releases — so the provisional/version logic (F4) does
+not apply; provenance records the normals period and vintage in place of a release date / grid count.
 
 ---
 
@@ -418,7 +434,7 @@ info = pc.release_info(element="tmin", start="2025-04-01", end="2025-05-01", res
 boundary = pc.provisional_boundary(element="tmin", res="800m")
 # -> the most recent data date that is already stable; anything after it is provisional
 
-# F8 — 30-year normals (1991–2020), same contract, separate endpoint
+# F8 — 30-year normals (1991–2020), same contract, from the FTP/HTTPS mirror (not the web service)
 norm = pc.get_normals(element="tmin", timestep="monthly", month=5, res="800m")
 
 # F6 — cache control
@@ -514,6 +530,19 @@ BIL); the releaseDate path uses a single slash.
   block (the verified-facts section, §2). Evidence: probes/findings.md §4. *Still open:* whether a
   stable grid's release date can still advance in a future bulk reprocess is handled by the
   release-date staleness check, not assumed away.
+- **The normals endpoint and package** — normals are **not on the web service** (the old
+  `/data/public/normals` path was retired in the Oct 2025 migration; the current web-service doc says
+  normals are FTP/website only). They come from PRISM's anonymous FTP, mirrored over HTTPS at
+  `data.prism.oregonstate.edu`, under `/normals/<region>/<res>/<variable>/<timestep>/…_avg_30y.zip`,
+  keyed by a 2020 placeholder year (daily `2020MMDD`, monthly `2020MM`, annual `2020`), at daily and
+  monthly timesteps only, with the four solar variables offered at 800m only. The package is the same
+  COG grid package as the time-series data, minus the version-service fields; `.stn.csv` rides only
+  with the monthly normal; the period lives in the `.xml` and the vintage in `PRISM_DATASET_VERSION`;
+  and `PRISM_DATASET_TYPE` is compound and cannot be used to detect a normal (the solar normals lack a
+  `normals` segment). All four solar units verified — MJ m⁻² day⁻¹ for the three radiation variables,
+  unitless (`none`) for `soltrans`. Folded into the normals blocks and solar units table (the
+  verified-facts section, §2) and the normals provenance attrs (the data contract, §3). Evidence:
+  probes/findings.md §3.
 
 **Blocking TODOs (currently open):**
 1. **Cache format** (scale & cache, §5): a directory of zips + manifest, extracted COGs + JSON, or a
@@ -525,18 +554,11 @@ BIL); the releaseDate path uses a single slash.
    dates predate the purchase order, separable from the PyPI upload; hold the substantive PyPI release
    until after the current engagement (`distribution-options.md`). A real, minimal, tested `0.1.0`
    claims the name early — **not** a placeholder squat.
-4. **Probe pass — the normals endpoint.** (The version-signal half of this item is now resolved —
-   see the "Resolved by the probes" list above.) Verify the normals endpoint against the live
-   service: a dedicated path `…/data/public/normals/<res>/<element>/<date>` appears to exist
-   (distinct from `/data/get/`), covering daily/monthly/annual at 800m/4km for the seven standard
-   variables plus the four solar variables (the verified-facts section, §2). Confirm the syntax, the
-   delivered format (COG package?), whether a `region` segment applies, and the **normals
-   grid-package contents** (the normals table, §2) from live downloads — including the normals period
-   and version fields the provenance attrs need (§3) and the least-documented solar-variable units
-   (§2). This is the last probe before the doc is ready for sign-off.
+*(The normals probe — the last one — is now resolved; see the "Resolved by the probes" list above.
+No probe work remains open.)*
 
 **Still needs Tim:**
-5. **Confirm the output shape** before either package's code depends on it (the data contract, §3).
+4. **Confirm the output shape** before either package's code depends on it (the data contract, §3).
    Every output is a three-dimensional `(time, y, x)` array — time, north–south, east–west — and a
    point series is `(time,)`. The library never returns a fourth dimension; assembling any higher-
    dimensional stack (multiple years, an ensemble, a scenario axis) is the caller's job. This is the
@@ -586,7 +608,7 @@ prism-climate/                     # repo: goldenrod-analytics/prism-climate  (p
 ├── probes/                        # live probes against PRISM — NOT shipped, NOT run in CI (§9)
 │   ├── README.md                  # what a probe is vs. a test; the fetch-safety protocol
 │   ├── findings.md                # dated record of what each probe established → folds into §9
-│   └── probe_*.py                 # day boundary + rate limit (done); normals + version signals (open)
+│   └── probe_*.py                 # day boundary, rate limit, version signals, normals — all done
 ├── docs/
 │   ├── requirements.md            # this file
 │   ├── design.md                  # the follow-up spec (§0)
@@ -634,9 +656,9 @@ changing which grid vintage a user reads changes their numbers with nothing in t
 
 ## 11. Suggested build sequence (after this doc is signed off)
 
-1. Resolve the two remaining Tim items in the open-decisions list (§9) — the normals/version probe
-   pass and the output-shape confirmation; confirm the four Trusted-Publishing constants (the repo &
-   packaging section, §10) before claiming.
+1. Resolve the remaining Tim item in the open-decisions list (§9) — the output-shape confirmation
+   (all probe work, normals included, is now done); confirm the four Trusted-Publishing constants
+   (the repo & packaging section, §10) before claiming.
 2. Repo hygiene **first commit** (packaging §3): `LICENSE` (Apache-2.0), `.gitignore`, pre-commit
    hooks with secret scanning, `CHANGELOG.md` with the numerical-change policy at the top. Never
    commit client names, client data, or credentials.

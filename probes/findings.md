@@ -211,9 +211,122 @@ live service: the exact syntax, whether a `region` segment applies, the delivere
 grid package?), and the contents of the normals grid package — especially whether `.stn.csv` is
 present and what it means for a 30-year product rather than one dated model run.
 
-**Status.** Open — probe not yet written.
+**Status.** Answered 2026-08-27. **There is no normals web-service endpoint** — normals are
+FTP/website only (first finding below). The FTP/HTTPS mirror was then probed and the normals
+packages characterized (second finding). Still open: the solar-variable units, which need one 800m
+download — solar normals exist only at 800m — a scope call for Melanie.
 
-**Finding.** _(date, observation, evidence, conclusion)_
+**Finding (2026-08-27; `probe_normals.py` plus the authoritative web-service PDF).**
+
+- **The documented `/data/public/normals/` path is retired.** A request to
+  `…/data/public/normals/4km/tmin/05` returned HTTP 200 but an HTML notice, not a grid: *"PRISM web
+  services have been centralized to provide 4km and 800m data for all regions from a single public
+  web service… update your web service calls…"* with an example pointing at the ordinary
+  `…/data/get/us/800m/ppt/20250624` time-series endpoint. So the normals path our requirements
+  carried came from the **old (v1) web service, which PRISM disabled on 30 September 2025**.
+- **The current PDF says normals are not on the web service at all.** *PRISM Gridded Dataset
+  Downloads via Web Service* (last updated 26 Mar 2025, the version now in effect) states verbatim:
+  *"NOTE: The PRISM 30-year normals are not available via this web service. They can be downloaded
+  via FTP, or on the PRISM website."* The unified `/data/get/` service lists only the seven
+  time-series variables and only daily/monthly/annual date tokens — no normals token, no solar
+  variables.
+- **Conclusion.** To fetch normals, the library must use PRISM's **FTP** or scrape the **website** —
+  a different access mechanism from the `/data/get/` web service the rest of the library targets, and
+  one the current fetch-discipline rules (built around the web service) don't yet cover. This is a
+  design decision, not a probe question: F8 (fetch normals), the normals provenance attrs (§3), and
+  the solar-variable units (§2, only ever available as normals) are all blocked on choosing that
+  mechanism. **No normals package was downloaded — there was nothing on the web service to download.**
+
+**Doc-vs-live discrepancies confirmed while reading the PDF** (the live service outranks the PDF per
+requirements §0 precedence; recording them so the requirements can be corrected):
+- The PDF calls the releaseDate output **"tab-delimited"**; the live service returns
+  **space-delimited** text (verified 2026-08-27 — the response contains no tab characters). Split on
+  whitespace, or use `?json=true`.
+- The PDF says releaseDate returns **"an unpopulated line"** for grids older than April 2014; the
+  live service returned a **populated row** for 2010-06-15 (see §4). Live wins.
+- The PDF writes the releaseDate path with a **double slash** (`releaseDate//<region>`); a single
+  slash works live and is what the probe uses. Likely a doc typo.
+
+**Finding, continued (2026-08-27; the FTP/HTTPS normals mirror and package contents).** Normals are
+served over anonymous FTP at `prism.oregonstate.edu`, mirrored over HTTPS at
+`data.prism.oregonstate.edu` — a static file server, so plain HTTPS GET works (no FTP client needed)
+and the twice-per-day web-service rate limit does not apply here (still paced and identified via
+`_common.fetch_static`). Confirmed against the FTP PDF (last updated 26 Mar 2025, in effect since the
+old FTP tree was retired 30 Sep 2025) and by walking the live tree.
+
+**Path and filename.**
+```
+https://data.prism.oregonstate.edu/normals/<region>/<res>/<variable>/<timestep>/
+    prism_<var>_<region>_<resToken>_<period>_avg_30y.zip
+```
+- `<region>`: `us` (CONUS). `ak` exists as a directory; `hi`/`pr` are future.
+- `<res>`: `4km` and `800m` for CONUS. `<resToken>` in the filename is `25m` (4km) / `30s` (800m),
+  the same filename tokens as time-series.
+- `<timestep>`: `daily` or `monthly`. **There is no `annual` directory** — the annual normal is the
+  bare-year file inside `monthly/`.
+- `<period>` uses **2020 as a placeholder year**: daily `2020MMDD` (e.g. `20200501`), monthly
+  `2020MM` (e.g. `202005`), annual `2020`. Daily has 366 files (2020 is a leap year, so Feb 29 is
+  present). **This corrects the requirements' "keyed by month or day, not a calendar date" — the
+  token is a full 2020 date, suffixed `_avg_30y`.**
+
+**Package contents** (downloaded tmin at 4km — monthly `202005`, daily `20200501`, annual `2020`).
+The same COG grid package as time-series, with these differences:
+- **`.stn.csv` is present only in the monthly-month normal** (19,485 station rows — a station list,
+  no values). The **daily and annual normals have no `.stn.csv`** (6 files, not 7). The station list
+  travels with the monthly normal, not the daily or annual.
+- **No `PRISM_DATASET_RELEASE_NUMBER`, no grid count, and no releaseDate entry.** Normals are static,
+  so the version-service machinery does not apply — confirms the version-awareness work (F4) is
+  time-series only.
+- **`PRISM_DATASET_TYPE` is a compound, two-part token — not the bare `"normals"` the requirements
+  assumed.** Monthly and annual: `an91/r2207h, normals/9120.b`; daily: `prism_current/D2,
+  normals/9120.b`. The first segment varies by timestep; the common `normals/9120.b` segment marks a
+  1991-2020 normal (`9120` = the period). Store verbatim; derive "this is a normal" from the
+  `normals/` segment.
+- **`PRISM_DATASET_VERSION`**: `M5` for the monthly/annual family, `D1` for daily — a candidate for
+  the `prism_normals_version` provenance attr.
+- **The normals period (1991-2020) is not a clean `.info.txt` field.** Read it from the `.xml`
+  `<timeperd>` (`begdate 19910101`, `enddate 20201231`), or from the `9120` code in the dataset type.
+  So `prism_normals_period` is derived from the `.xml`, not a simple key.
+- **Units** confirmed `Degrees C` in the `.xml` (`<attrunit>`) for tmin.
+- **Normals do get revised.** The `.xml` `<supplinf>` says these 2024 normals *"supersede the
+  1991-2020 normals released in December 2022"* (a few West Coast grid cells revised). So a normal is
+  static within a release, but PRISM re-releases a new vintage occasionally — provenance should record
+  the version and create date so a superseding release is detectable. (This monthly tmin normal:
+  create date 2024-01-09, version M5.)
+
+**800m verification and the solar variables (2026-08-27).** Downloaded a `tmin` control and a
+`soltotal` solar normal, both at 800m monthly, to check the claims above across resolution and to
+read the solar units.
+- **The 800m `tmin` control confirms the structure holds across resolution.** Same compound type
+  `an91/r2207h, normals/9120.b`, same version `M5`, no grid-count/release fields, `.stn.csv` present
+  (the same 19,485-station list as 4km). Differences are resolution-only: **57.6 MB** vs 2.9 MB, and
+  the 800m package is the **native model output** — its `.info.txt` has no upscaling remark, whereas
+  the 4km one carries the Gaussian-filter remark because 4km is upscaled from the 800m source.
+- **All four solar-variable units, verified live** (each 800m monthly; all share dataset_type
+  `an81/r2103h`, version `M3`, an older 2021 vintage than the temperature normals):
+  - `soltotal` — total global shortwave radiation on a horizontal plane — **`MJm-2day-1`**
+    (MJ m⁻² day⁻¹), range 0–35.
+  - `solclear` — total clear-sky global shortwave radiation on a horizontal plane —
+    **`MJm-2day-1`**, range 0–35.
+  - `solslope` — total global shortwave radiation on a sloped ground surface — **`MJm-2day-1`**,
+    range 0–35.
+  - `soltrans` — mean effective cloud transmittance — unit attribute **`none`** (unitless),
+    range 0–1; described as a *monthly mean*, not a daily total like the other three.
+
+  This confirms every solar-unit guess in the requirements: MJ m⁻² day⁻¹ for the three radiation
+  variables, unitless 0–1 for transmittance.
+- **Solar breaks the normals-marker assumption — this is why the control mattered.** `soltotal`'s
+  `PRISM_DATASET_TYPE` is `an81/r2103h`, a single token with **no `normals/9120.b` segment**. It is
+  an older vintage (version `M3`, created 2021, code 16.1-2021) than the temperature normals (M5,
+  2023–2024). So **`PRISM_DATASET_TYPE` cannot be used to detect a normal** — the reliable markers are
+  the `_avg_30y` filename suffix and the `/normals/` path. Solar is **monthly-only** (no daily
+  timestep folder). Solar `.stn.csv` present (7,208 rows — fewer input stations than temperature).
+
+**Conclusion — the normals probe is complete.** Normals come from the FTP/HTTPS mirror, deliver the
+same COG grid package as time-series (minus the version-service fields, and with `.stn.csv` present
+only on the monthly normals — at both 4km and 800m — and absent from daily and annual), are static
+within a vintage, and carry their own version/period in the package metadata (read, don't
+synthesize). All four solar-variable units are verified live. The probe has no loose ends.
 
 ---
 

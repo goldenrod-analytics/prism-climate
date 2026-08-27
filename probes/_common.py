@@ -19,6 +19,19 @@ import requests
 # The time-series data endpoint: one grid per request (docs/requirements.md §2).
 PRISM_DATA_BASE = "https://services.nacse.org/prism/data/get"
 
+# Normals are NOT on the web service (verified 2026-08-27, probes/findings.md §3 — the old
+# /data/public/normals path was retired in the Oct 2025 migration, and the current web-service PDF
+# says normals are FTP/website only). They are served over anonymous FTP at prism.oregonstate.edu,
+# mirrored over HTTPS at data.prism.oregonstate.edu, under:
+#   /normals/<region>/<res>/<variable>/<timestep>/prism_<var>_<region>_<resToken>_<period>_avg_30y.zip
+# where <period> uses 2020 as a placeholder year: daily 2020MMDD, monthly 2020MM, annual 2020 (the
+# annual file lives in the monthly/ directory). This static mirror has no twice-per-day web-service
+# rate limit, but we still pace and identify ourselves.
+PRISM_NORMALS_HTTPS_BASE = "https://data.prism.oregonstate.edu"
+
+# The resolution token as it appears in a PRISM *filename* (differs from the path token, §2).
+_RES_FILENAME_TOKEN = {"4km": "25m", "800m": "30s", "400m": "15s"}
+
 # Identify the client. Being recognizable is an asset if PRISM looks at who is fetching
 # (docs/requirements.md §6). The URL is the contact point on purpose — no personal address in a
 # header sent to a third-party service.
@@ -105,6 +118,19 @@ def releasedate_url(
     return url
 
 
+def normals_url(
+    element: str, period: str, timestep: str, res: str = "4km", region: str = "us"
+) -> str:
+    """Build a 30-year-normals download URL on the HTTPS pseudo-FTP mirror (probes/findings.md §3).
+
+    `timestep` is "daily" or "monthly" (the annual normal is the bare-year file inside "monthly").
+    `period` uses 2020 as a placeholder year: "20200501" (daily), "202005" (monthly), "2020"
+    (annual). Pure string work, no network."""
+    res_token = _RES_FILENAME_TOKEN[res]
+    filename = f"prism_{element}_{region}_{res_token}_{period}_avg_30y.zip"
+    return f"{PRISM_NORMALS_HTTPS_BASE}/normals/{region}/{res}/{element}/{timestep}/{filename}"
+
+
 def _throttle() -> None:
     """Sleep so consecutive requests are at least MIN_INTERVAL_SECONDS apart."""
     global _last_request_time
@@ -158,6 +184,28 @@ def fetch(url: str, *, timeout: float = 120.0) -> Fetched:
     return Fetched(
         content=response.content,
         filename=filename,
+        url=url,
+        status_code=response.status_code,
+    )
+
+
+def fetch_static(url: str, *, timeout: float = 120.0) -> Fetched:
+    """GET a file from the HTTPS pseudo-FTP mirror (data.prism.oregonstate.edu).
+
+    That mirror is a static file server: the filename is in the URL, not a Content-Disposition
+    header, and the twice-per-file-per-Pacific-day web-service rate limit does not apply here. So
+    unlike fetch(), this derives the filename from the URL and does not check for a rate-limit
+    rejection. It is still paced and identified. Raises ProbeFetchError on any non-200 (no retry)."""
+    _throttle()
+    response = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout)
+    if response.status_code != 200:
+        raise ProbeFetchError(
+            f"PRISM mirror returned HTTP {response.status_code} for {url}. Not retrying. "
+            f"Body starts: {response.text[:200]!r}"
+        )
+    return Fetched(
+        content=response.content,
+        filename=url.rsplit("/", 1)[-1],
         url=url,
         status_code=response.status_code,
     )
