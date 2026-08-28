@@ -39,6 +39,10 @@ station values**, which forces a redesign of probe #1 (see below).
   filename, and the name comes from the header, not the URL.
 - **Package contents match the §2 table** — seven files: `.tif`, `.info.txt`, `.stn.csv`, `.xml`,
   `.prj`, `.stx`, `.tif.aux.xml`. No surprises.
+- **Nodata value is `-9999`.** The `.tif.aux.xml` declares `<NoDataValue>-9999</NoDataValue>`, and it
+  read `-9999` on **every** grid probed since — time-series (§1) and normals (§3) alike. The COG
+  carries its own nodata, so the decode layer should read it from the raster and map it to `NaN`
+  rather than hardcode `-9999`. Folded into the data contract (requirements §3).
 - **`.info.txt` is `KEY: value` lines.** Notable, with consequences for the requirements:
   - `PRISM_DATASET_TYPE: an91/r2112` — **not** the bare `AN` / `LT` that §2 and §3 assume. It is
     a compound token (dataset `an91`, run `r2112`). The §3 provenance attr `prism_dataset_type`

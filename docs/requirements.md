@@ -223,7 +223,10 @@ authoritative in both places.
 - **Type:** `xarray.DataArray`. Dims `(time, y, x)` for grids; `(time,)` for extracted points.
 - **`units` attr required**, CF (Climate and Forecast conventions) spelling (`degC`; `mm` for ppt). `gddkit` **raises** on missing or
   mismatched units — that only works if this side always sets it.
-- **Missing data as `NaN`.** No sentinel; no fill; no interpolation.
+- **Missing data as `NaN`** in the output — no sentinel value, no fill, no interpolation. (PRISM's
+  source COGs declare their own nodata as `-9999`, verified on every probed grid via the
+  `.tif.aux.xml` NoDataValue — probes/findings.md §0. The library reads that value from the raster
+  and converts it to `NaN`, rather than hardcoding the sentinel.)
 - **Coordinates carry CRS** (`rioxarray` conventions).
 - **Every output stays three-dimensional `(time, y, x)`** (or `(time,)` for a point). Any higher-dimensional assembly —
   ensembles, multi-year scenario stacks, or any modeling dimension — is the caller's job; the
@@ -554,11 +557,19 @@ BIL); the releaseDate path uses a single slash.
    dates predate the purchase order, separable from the PyPI upload; hold the substantive PyPI release
    until after the current engagement (`distribution-options.md`). A real, minimal, tested `0.1.0`
    claims the name early — **not** a placeholder squat.
-*(The normals probe — the last one — is now resolved; see the "Resolved by the probes" list above.
-No probe work remains open.)*
+4. **Normals version selection (new — from the design review, PR #2).** F8 fetches the *current*
+   1991–2020 normals vintage. A user may want a *specific* older vintage (with the default staying the
+   most recent), a warning when a newer vintage exists, and perhaps a helper that lists available
+   versions. PRISM keeps a `prior_versions/` directory on the data mirror that we have **not** probed,
+   so pinning the scope and the API needs one more probe — of `prior_versions/`, to learn how older
+   normals are exposed. Decide whether to fold this into F8 or defer it.
+
+*(The main probe pass is resolved — see the "Resolved by the probes" list above. The only probe that
+may still be needed is the `prior_versions/` check in item 4, if normals version selection is taken
+up.)*
 
 **Still needs Tim:**
-4. **Confirm the output shape** before either package's code depends on it (the data contract, §3).
+5. **Confirm the output shape** before either package's code depends on it (the data contract, §3).
    Every output is a three-dimensional `(time, y, x)` array — time, north–south, east–west — and a
    point series is `(time,)`. The library never returns a fourth dimension; assembling any higher-
    dimensional stack (multiple years, an ensemble, a scenario axis) is the caller's job. This is the
