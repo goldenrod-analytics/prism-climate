@@ -491,6 +491,75 @@ been re-released. Units are confirmed `Degrees C` in the `.xml`. Terms: `<usecon
 acknowledgment of the PRISM Group and `<accconst>` reads "Access pursuant to license agreement" —
 both bear on the still-open question of whether a real grid may be committed as a test fixture.
 
+---
+
+## 5. FTP as a grid transport — PR #1 review (Tim's "Follow-up: FTP transport")
+
+**Question.** The requirements' §5–§6 architecture (mandatory cache, refusal memory, 2-second
+pacing, serial-by-default) is derived entirely from the HTTP web service's twice-per-file-per-
+Pacific-day rate limit. PRISM also serves the same grids over anonymous FTP at
+`prism.oregonstate.edu`, where no per-file cap is documented. If grids can come over FTP, most of
+that architecture becomes optional. Four things had to be checked: (1) anonymous login works;
+(2) passive-mode data connections work — the step a cloud egress firewall tends to block; (3) the
+directory tree and its exact path tokens; (4) whether one control connection survives many
+sequential `RETR`s (FTP has no bulk/directory download, so a year is one `RETR` per file).
+
+**Probe.** `probe_ftp.py` — anonymous `ftplib` against `prism.oregonstate.edu`, passive mode,
+paced and identified like the HTTP probes, no retry into a failure. Same script is meant to be run
+from inside the Azure Container Apps job, which is the only place question (2) is truly decided.
+
+**Status.** Run 2026-08-28 from a workstation network. (1), (3), (4) answered; a grid fetched and
+verified byte-for-byte against the HTTP package. (2) answered **for this network only** — the ACA
+egress run is still owed and is Tim's to do (his infrastructure).
+
+**Finding (2026-08-28).**
+
+- **Anonymous login works.** Banner `220 ... FTP server ready`; `anonymous` login accepted with a
+  role-address password. Passive-mode `LIST` returned data on every directory — so passive data
+  connections are **not** blocked from a normal network. (The ACA job is the case that still matters.)
+- **The tree, confirmed to the file.** Root holds `time_series/`, `normals/`, `prior_versions/`,
+  `map_graphics/`, plus `PRISM_datasets.pdf` and `readme.txt`. A daily time-series grid lives at:
+
+  ```
+  /time_series/us/an/4km/tmax/daily/2025/prism_tmax_us_25m_20250101.zip
+  ```
+
+  The tokens, in order: `time_series / us / <an|lt> / <res> / <variable> / <daily|monthly> / <year>`.
+  Two things worth pinning: the **`an`/`lt` split (modeled "AN" vs. long-term "LT") comes before
+  resolution**, not after; and the **filename is identical to the HTTP one** — `prism_<var>_us_<res
+  token>_<YYYYMMDD>.zip`, with `4km` written as `25m` (same token rule as §0). `4km/` holds
+  `ppt, tmax, tmin, tmean, tdmean, vpdmax, vpdmin, soltotal, solslope` (the two solar variables that
+  §3 found are 800m-only for *normals* do appear here at 4km for the AN time series).
+- **A grid fetched over FTP is the identical package.** `RETR` of
+  `prism_tmax_us_25m_20250101.zip` returned **3,196,483 bytes** — exactly the size in the directory
+  listing — and unzipped to the **same seven files** as the HTTP grid-package table (§0): `.tif`,
+  `.info.txt`, `.stn.csv`, `.xml`, `.prj`, `.stx`, `.tif.aux.xml`. So FTP delivers the same COG
+  package, not a different product.
+- **One control connection survived 200 sequential `RETR`s.** A hundreds-scale run
+  (`PROBE_FTP_LONGEVITY=200`) issued 200 `RETR`s on a single control connection — each opening a
+  fresh passive data connection — with four full 3 MB grid pulls interspersed (ops 50/100/150/200);
+  every one succeeded, no drop or refusal. So reusing one connection across a full year of grids
+  (~365 `RETR`s) looks viable; the ACA run should confirm it at that scale from inside the job.
+- **What FTP cannot do — the boundary of the finding.** The metadata services (`releaseDate`,
+  `gridCount`) are HTTP-only; they are queries, not files, and nothing in the FTP tree answers
+  "what version / release date is this date at." So even under FTP-for-grids, **version signals and
+  staleness checks stay on HTTP** (§4). And FTP has **no bulk/directory download** — dragging a
+  folder is `LIST` + one `RETR` per file — so fetching a year costs one transfer per day either way;
+  the only efficiency over HTTP is reusing the control connection.
+
+**Open — the decisive test.** Whether a **passive FTP data connection opens from inside an ACA
+job** (unencrypted FTP + passive mode is exactly what egress rules block). Run `probe_ftp.py` there:
+a hang or error on the first `LIST` is the answer, and it decides the whole transport question. Also
+worth re-running the 200-`RETR` longevity check from inside the job, since a firewall can interrupt
+a long-lived connection differently than a workstation network does.
+
+**Feeds back into requirements (flagged, not yet edited — pending the ACA run and Tim/Melanie's
+decision):** if FTP lands, §2 gains FTP as a grid source; §5 is rewritten (no mandatory cache; a
+user-managed destination directory; the rate limit stops being the architectural constraint); §6's
+pacing and refusal memory narrow to the HTTP metadata calls; F2 drops any bulk-mode assumption. The
+CLAUDE.md "download-and-cache only" boundary would be updated in the same change, since that boundary
+was written on the HTTP-only premise this probe overturns. (Tracked as open item §9 #6.)
+
 **Conclusion — the rule is confirmed.** A daily grid is *provisional* while its grid count is below
 8 (7 monthly) and *stable* once the count reaches the maximum. The library's stable/provisional
 boundary is the newest data date currently at count 8 (2026-01-31 as of today). The release date is

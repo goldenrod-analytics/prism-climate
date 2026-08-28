@@ -243,7 +243,8 @@ carries enough to diagnose both:
 | `prism_region` | `"us"` |
 | `prism_resolution` | `"800m"` |
 | `prism_release_date` | from the releaseDate service |
-| `prism_grid_count` | update number 1–8 from the **gridCount service** (not the package's `PRISM_DATASET_RELEASE_NUMBER`, which is a different counter — §2) |
+| `prism_grid_count` | update number 1–8 from the **gridCount service** (not the package's `PRISM_DATASET_RELEASE_NUMBER`, which is a different counter — §2). The library keeps PRISM's own term `grid_count` rather than renaming it to `version`, so a user can follow PRISM's docs; the docstring carries the 1–8 gloss. |
+| `prism_provisional_cutoff` | the stable/provisional boundary date used to classify this grid (§2) — the newest data date already stable when it was fetched. Stored so a `provisional` flag stays re-evaluable: without it, a stored flag can't later be told apart from "the cutoff simply hadn't reached this date yet." |
 | `prism_dataset_type` | the `PRISM_DATASET_TYPE` token from `.info.txt`, stored **verbatim** (e.g. `"an91/r2112"`) — a compound identifier, not an `AN`/`LT` flag (§2). Derive AN-vs-LT from its prefix if needed. |
 | `prism_day_definition` | `"24h ending 1200Z on the labeled date"` — verified 2026-08-27 (probes/findings.md §1) |
 | `fetch_datetime` | UTC, when the client retrieved it |
@@ -278,9 +279,11 @@ tmin/tmax it's given. So PRISM's 12Z day definition — now established (the ver
 **F1 — Fetch one grid.** Given element, resolution, date, region → retrieve the COG grid package for
 one day/month/year. Read the filename from the `Content-Disposition` header.
 
-**F2 — Fetch a date range.** Given an element and a date range → retrieve every grid in it,
-sequentially and politely paced (the fetch-discipline rules, §6), and **resumable** so a long range survives interruption
-without restarting.
+**F2 — Fetch a date range or a date list.** Given an element and either a contiguous date range or
+an explicit list of dates → retrieve every grid in it, sequentially and politely paced (the
+fetch-discipline rules, §6), and **resumable** so a long fetch survives interruption without
+restarting. Accepting a list, not only a contiguous range, matters for a scattered backfill — a
+handful of specific dates that a range would force to fetch everything in between.
 
 **F3 — Decode to the contract.** Unzip → read the COG into an `xarray.DataArray` with correct
 CRS/coords/`NaN`, set `units`, parse `.info.txt` (for `PRISM_DATASET_TYPE`) and `.stn.csv`, and
@@ -292,12 +295,18 @@ the live service **without downloading the grid** — that is exactly what the r
 (with ranges) is for — so a consumer can decide when to re-fetch. Also expose the current
 **stable/provisional boundary** directly: a call that returns the cutoff data date, so a consumer can
 ask PRISM where the boundary sits today instead of hardcoding a six-month window of its own. The
-boundary is a moving cutoff (§2) and is only as firm as the definition it rests on.
+boundary is a moving cutoff (§2) and is only as firm as the definition it rests on. Because the
+cutoff moves, the boundary date used to classify a grid is recorded in its provenance
+(`prism_provisional_cutoff`, §3) and returned by `release_info`, so a stored provisional/stable flag
+can be re-checked later instead of becoming a bare bool whose meaning depended on when it was
+computed.
 
 **F5 — Local spatial subsetting.** All subsetting happens **locally, after the full grid is on
-disk** (server-side subsetting is foreclosed — scale & cache, §5). Scope: clip/mask to a **bounding box or an
-arbitrary polygon** (cells outside the geometry become `NaN` — a mask, not an aggregation), and
-extract a `(time,)` series at a point by **nearest cell** (no interpolation). Outputs are
+disk** (server-side subsetting is foreclosed — scale & cache, §5). Scope: clip/mask to a **bounding box, an
+arbitrary polygon or multipolygon, or a list of geometries** (cells outside the geometry become
+`NaN` — a mask, not an aggregation; a multipolygon and a list of geometries cost no extra code, since
+the containment test vectorizes over them the same way), and extract a `(time,)` series at a point by
+**nearest cell** (no interpolation; a point may be given as `lon`/`lat` or a shapely `Point`). Outputs are
 contract-shaped and carry the CRS. Subsetting never changes what the cache holds: the cache always
 stores the full CONUS grid (§5), and a subset is derived from it on read — so one cached grid can
 serve a bbox clip, a polygon mask, and a point extraction without ever being re-fetched.
@@ -396,7 +405,11 @@ if it were real. Specific cases:
   date and element, rather than returning an empty array.
 - **Date outside the served range** — a daily date before 1981-01-01, or monthly/annual before 1895
   → raise "out of range for this timestep."
-- **Unrecognized element, region, or resolution** → raise, as with units (§2) — never default.
+- **Unrecognized element, region, or resolution** → raise, as with units (§2) — never default. A
+  resolution PRISM defines but does not yet serve (**400m**) raises with that specific reason —
+  "400m is not yet served by PRISM for region us" — rather than a bare unrecognized-resolution
+  message, so the error tells the user *why* (a more useful answer than a stub that cannot be tested
+  against the live service).
 - **Rate-limit rejection** → raise a distinct, non-retryable error, so a caller can tell it apart
   from a transient 5xx and not retry into a block (§6 retry discipline). Detect it by the payload,
   not the status: it is an HTTP 200 whose `Content-Disposition` filename ends `_error_msg_<N>.txt`
@@ -430,7 +443,7 @@ point = pc.extract_point(cube, lon=-106.6, lat=34.4)       # nearest cell → (t
 
 # F4 — version awareness (no grid download)
 info = pc.release_info(element="tmin", start="2025-04-01", end="2025-05-01", res="800m")
-# -> per-date: {data_date, release_date, grid_count, provisional: bool, data_url}
+# -> per-date: {data_date, release_date, grid_count, provisional: bool, provisional_cutoff, data_url}
 
 # F4 — the current stable/provisional boundary (Tim's request): one cutoff date,
 # so a consumer asks PRISM where the line sits today instead of hardcoding six months
@@ -464,6 +477,13 @@ an opt-in async variant later; whether `element` accepts a list.
   code). Clipping/masking to a bbox **or polygon** *is* in scope (F5); *aggregating* over one is not.
 - **Reprojection beyond exposing a usable CRS.** No plotting. (Normals **are** in scope — F8.)
 - **Cloud/object-store persistence, Zarr, imputation policy.**
+- **Writing output files.** The library returns `xarray` objects; the user writes them with
+  xarray/rioxarray's own writers (`.to_netcdf`, `.rio.to_raster`, `.to_zarr`). A `save()` wrapper
+  would only add a name to remember and a format to keep compatible, improving on none of them.
+- **Unit conversion** (e.g. °C→°F) for 0.1. PRISM serves °C and mm, and the library never restamps
+  them silently — its strongest guarantee is that it reads units rather than inferring them. A future
+  minimal, explicit opt-in that restamps the `units` attr could be added later, never as a default
+  and never as part of the data contract (§3).
 - **Regions other than `us`** until PRISM implements them; **400m** until implemented.
 
 ---
@@ -575,6 +595,14 @@ up.)*
    dimensional stack (multiple years, an ensemble, a scenario axis) is the caller's job. This is the
    shape `gddkit` will be written to expect, so a later change here is a breaking change to the
    coupling between the packages.
+6. **FTP vs. HTTP for grid transport.** The review proposes fetching grids over PRISM's anonymous FTP
+   (no documented rate limit), which would drop the *mandatory* cache and rewrite §5–§6, keeping only
+   the metadata services (`releaseDate`, `gridCount`) on HTTP. The probe (probes/findings.md §5)
+   confirms FTP works, delivers the byte-identical grid package, and survives 200 sequential `RETR`s
+   on one connection — but from a workstation network. The decision is **gated on Tim running the
+   same probe from inside the Azure Container Apps job**, where unencrypted passive-mode FTP egress
+   may be firewalled. Until that run, §5–§6 stand as written; if FTP lands, the CLAUDE.md
+   "download-and-cache only" boundary is updated in the same change, with the reversal recorded.
 
 ---
 
