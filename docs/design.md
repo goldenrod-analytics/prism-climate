@@ -137,8 +137,8 @@ def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset: ...       # several
 
 - Opens the COG with `rioxarray`, so CRS, coordinates, and the nodata value all come from the raster
   itself; the nodata cells become `NaN` (PRISM's COGs declare their nodata as `-9999` — verified on
-  every probed grid, requirements §2 — but the library reads it from the raster rather than
-  hardcoding it). Then it sets `units` from the per-element units map (if the element isn't in the
+  every probed grid, probes/findings.md §0 and requirements §3 — but the library reads it from the
+  raster rather than hardcoding it). Then it sets `units` from the per-element units map (if the element isn't in the
   map, it raises an error instead of guessing a unit).
 - Stamps the provenance attributes — for a time-series grid: `units`, `prism_element`, `prism_region`,
   `prism_resolution`, `prism_release_date`, `prism_grid_count`, `prism_dataset_type`,
