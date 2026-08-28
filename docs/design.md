@@ -26,7 +26,7 @@ network. The transform layer takes and returns arrays and dictionaries only, so 
 hand-built fixture packages with no live service — which is most of the library's logic.
 
 ```
- get_grid / get_grids / get_series / get_normals   ← public API (__init__)
+ get_grid / get_grids / get_date_range / get_normals   ← public API (__init__)
         │
         ▼
    _cache.get(key) ──hit──▶ decode path below (no network)
@@ -51,7 +51,7 @@ hand-built fixture packages with no live service — which is most of the librar
 ```
 
 The two package halves meet only at the data contract (§3): this library produces contract-shaped
-`xarray` objects; `gddkit` consumes them. They never import each other.
+`xarray` objects; the consuming package reads them. The two never import each other.
 
 **Module map** (private, underscore-prefixed; the layout is fixed in requirements §10):
 
@@ -69,8 +69,8 @@ The two package halves meet only at the data contract (§3): this library produc
 
 ## 2. Module-by-module design
 
-For each module: its job, its key signatures, what it deliberately does not do, and how it is
-tested. Pure-logic modules first (easiest to pin), then the network ones.
+For each module: its job, its key signatures, what it returns, what it deliberately does not do, and
+how it is tested. Pure-logic modules first (easiest to pin), then the network ones.
 
 ### `_endpoints.py` — URL construction (pure)
 
@@ -90,12 +90,15 @@ def normals_url(element: str, period: str, timestep: str,
   placeholder year (`20200501` / `202005` / `2020`) and `timestep` is `daily` or `monthly`.
 - **Validation belongs here:** an unrecognized element, region, or resolution raises rather than
   building a doomed URL (the never-default rule). Date-range and timestep validity are checked too.
+- **Returns:** a URL string.
 - **Does not:** touch the network; know anything about caching or decoding.
-- **Tested:** pure string assertions — every documented example URL, plus the raises.
+- **Tested:** pure string assertions — every documented example URL, and the cases that should raise
+  an error (an unknown element, region, or resolution).
 
 ### `_package.py` — unzip and parse (pure)
 
-Turns the downloaded `.zip` bytes into a parsed, in-memory object without decoding the raster.
+Turns the downloaded `.zip` bytes into a parsed, in-memory object. It leaves the COG bytes encoded;
+turning them into an array is `_normalize`'s job (below).
 
 ```python
 @dataclass(frozen=True)
@@ -115,6 +118,7 @@ def parse_package(zip_bytes: bytes, *, filename: str) -> GridPackage: ...
   to *detect* a normal — the `_avg_30y` filename and the `/normals/` path are).
 - Handles the normals differences: no version fields; `.stn.csv` present only on the monthly normal.
 - A package missing its `.tif` or its expected ancillary files raises `MalformedPackage` (§5).
+- **Returns:** a `GridPackage` (the dataclass above) — the raw COG bytes plus the parsed metadata.
 - **Does not:** open the raster, hit the network, or apply units/CRS.
 - **Tested:** against synthetic fixture packages (a hand-built zip), for both the time-series and
   normals shapes.
@@ -131,14 +135,22 @@ def stack_time(grids: Sequence[xr.DataArray]) -> xr.DataArray: ...     # a range
 def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset: ...       # several variables → Dataset
 ```
 
-- Opens the COG with `rioxarray`, so CRS and coordinates come from the raster; turns PRISM's `-9999`
-  into `NaN`; sets `units` from the per-element units map (raises on an unknown element).
-- Stamps the provenance attributes (§3). Normals get the `prism_normals_period` / `prism_normals_version`
-  variant, with the period read from the FGDC `.xml` rather than a `.info.txt` field.
+- Opens the COG with `rioxarray`, so CRS, coordinates, and the nodata value all come from the raster
+  itself; the nodata cells become `NaN` (PRISM's COGs declare their nodata as `-9999` — verified on
+  every probed grid, requirements §2 — but the library reads it from the raster rather than
+  hardcoding it). Then it sets `units` from the per-element units map (if the element isn't in the
+  map, it raises an error instead of guessing a unit).
+- Stamps the provenance attributes — for a time-series grid: `units`, `prism_element`, `prism_region`,
+  `prism_resolution`, `prism_release_date`, `prism_grid_count`, `prism_dataset_type`,
+  `prism_day_definition`, `fetch_datetime`, `content_sha256`, `prism_climate_version` (the §3 table is
+  the authoritative list of each and where it comes from). Normals get the `prism_normals_period` /
+  `prism_normals_version` variant, with the period read from the FGDC `.xml` rather than a `.info.txt`
+  field.
 - **Output shape `(time, y, x)` — pending Tim.** A single grid is `time`-length 1; `stack_time`
   concatenates a range along `time`; `to_dataset` combines variables, putting shared attributes on
   the `Dataset` and per-variable attributes (units, element, release date, grid count, dataset type,
   hash) on each member (§3, §7).
+- **Returns:** an `xarray.DataArray` for one grid; `to_dataset` returns an `xarray.Dataset`.
 - **Does not:** compute anything (no GDD, no aggregation), subset, or fetch.
 - **Tested:** contract checks — dims, `units`, `NaN` handling, every provenance attribute — against
   fixtures, at both resolutions and for more than one variable.
@@ -153,22 +165,29 @@ def mask_geometry(da: xr.DataArray, geometry: BaseGeometry) -> xr.DataArray: ...
 def extract_point(da: xr.DataArray, lon: float, lat: float) -> xr.DataArray: ...   # → (time,)
 ```
 
-- Bounding-box clip and polygon mask use `rioxarray`/`shapely`; a point is the **nearest cell**, no
-  interpolation. Output stays contract-shaped and keeps the CRS and the provenance attributes.
-- A `bbox` passed to a fetch is a **crop-on-read convenience** — server-side subsetting is foreclosed,
-  so the full CONUS grid is still what gets fetched and cached, and the crop happens locally on read.
+- `clip_bbox` clips to a rectangle; `mask_geometry` takes an arbitrary polygon and sets every cell
+  outside the polygon to `NaN`, so the result follows the polygon's own boundary, not its bounding
+  box (both use `rioxarray`/`shapely`). A point extraction returns the **nearest cell** — the single
+  grid cell the point falls in — with no interpolation. Output stays contract-shaped and keeps the
+  CRS and the provenance attributes.
+- When you pass a bounding box to a fetch, the library still downloads and caches the whole CONUS
+  grid (server-side subsetting is foreclosed), then crops it locally as it returns the result.
+- **Returns:** a contract-shaped `DataArray` (a `(time,)` series from `extract_point`).
 - **Does not:** aggregate (zonal statistics are the caller's job), interpolate, or reproject beyond
   exposing the CRS.
-- **Tested:** a small known grid, asserting the clip window, the mask boundary, and the nearest cell.
+- **Tested:** a small known grid, asserting the bbox clip window; the polygon mask using an
+  **irregular polygon (a real geojson), not a rectangle**, so cells outside it come back `NaN`; and
+  that `extract_point` returns the value of the nearest cell, never an interpolation between
+  neighbours.
 
 ### `_fetch.py` — HTTP under the fetch discipline (network)
 
 The only module that makes network calls for grids. Every rule in requirements §6 lives here.
 
 ```python
-def fetch(url: str, *, timeout: float = 120.0) -> Fetched: ...          # a grid package
-def fetch_text(url: str, *, timeout: float = 60.0) -> str: ...          # releaseDate / gridCount
-def fetch_static(url: str, *, timeout: float = 120.0) -> Fetched: ...   # the normals mirror
+def fetch(url: str, *, timeout: float = 120.0) -> Fetched: ...            # a grid package
+def fetch_metadata(url: str, *, timeout: float = 60.0) -> str: ...        # releaseDate / gridCount
+def fetch_normals(url: str, *, timeout: float = 120.0) -> Fetched: ...    # the normals mirror
 ```
 
 - **Pace** at ≥ 2 s between requests (configurable up, never down); identify in the `User-Agent`;
@@ -180,13 +199,18 @@ def fetch_static(url: str, *, timeout: float = 120.0) -> Fetched: ...   # the no
 - **Remember a refusal.** A refused grid is recorded with its Pacific date (via the cache, below) and
   short-circuited until the next Pacific midnight, so an independent later request for the same grid
   does not re-offend.
-- The **normals mirror** is a static file server: `fetch_static` reads the filename from the URL and
+- The **normals mirror** is a static file server: `fetch_normals` reads the filename from the URL and
   is not subject to the twice-per-day limit, but is still paced and identified.
-- **Resumable range:** a range fetch is a loop of single fetches; what is already cached is skipped,
-  so an interrupted backfill resumes without restarting.
+- **Resumable range:** a range fetch is a loop over dates, and each date checks the cache first — so
+  after an interruption the dates already fetched are cache hits and get skipped, and the loop resumes
+  at the first missing date. The cache is the progress marker; nothing separate records it.
+- **Returns:** a `Fetched` (the raw bytes, the filename, and the status) for a grid; `fetch_metadata`
+  returns the response text.
 - **Does not:** decode, cache-decide freshness, or parallelize by default.
-- **Tested:** with a mocked transport — throttle timing, refusal detection, backoff on 5xx, and the
-  refusal short-circuit — never against the live service.
+- **Tested:** the tests swap the real network call for a stand-in that returns prepared responses, so
+  they run offline — checking throttle timing, refusal detection, backoff on 5xx, the refusal
+  short-circuit, and that an interrupted range fetch, re-run, downloads only the dates still missing.
+  Never against the live service.
 
 ### `_cache.py` — persist grids; decide staleness without re-downloading (network-adjacent)
 
@@ -223,8 +247,10 @@ class CachedGrid:
 - **Cache format — pending Tim.** The `CacheBackend` interface is stable; the leaning choice (a
   SQLite index over a blob directory) is one implementation of it, and a directory-of-zips backend is
   another. Nothing above this interface changes with the decision.
-- **Tested:** a hit makes no network call (assert the transport is untouched); staleness logic
-  against a stubbed `releaseDate`; the key round-trips.
+- **Returns:** `CacheBackend.get` returns a `CachedGrid` on a hit, or `None` on a miss.
+- **Tested:** a cache hit returns with no network call (the test asserts the network stand-in was
+  never touched); the staleness check re-fetches only when a stubbed `releaseDate` has advanced; and a
+  grid stored then reloaded comes back identical.
 
 ### `__init__.py` — the public surface
 
@@ -236,8 +262,8 @@ def get_grid(element: str, date: str, *, res="4km", region="us",
              bbox=None) -> xr.DataArray: ...
 def get_grids(elements: Sequence[str], date: str, *, res="4km", region="us",
               bbox=None) -> xr.Dataset: ...
-def get_series(element: str, start: str, end: str, *, res="4km", region="us",
-               bbox=None) -> xr.DataArray: ...                     # (time, y, x)
+def get_date_range(element: str, start: str, end: str, *, res="4km", region="us",
+                   bbox=None) -> xr.DataArray: ...                  # (time, y, x)
 def get_normals(element: str, timestep: str, period: str, *, res="800m",
                 region="us") -> xr.DataArray: ...
 def clip(obj, *, bbox=None, geometry=None): ...
@@ -247,8 +273,10 @@ def provisional_boundary(element, *, res="4km", region="us") -> str: ...
 def set_cache(path: str) -> None: ...
 ```
 
-- `get_grids` is the multi-variable form (returns a `Dataset`); `get_series` has single- and
-  multi-variable forms by the same rule (a `get_series` / multi-variable variant — naming TBD).
+- The three fetch functions vary on different axes: **`get_grid`** is one variable for one date;
+  **`get_grids`** is several variables for one date, returned as a `Dataset`; **`get_date_range`** is
+  one variable across a date range, stacked into a `(time, y, x)` cube — a *time series of grids*, not
+  tabular data. A multi-variable range fetch follows the same one-vs-many rule (naming TBD).
 - Variables are **required** — no default set, since a default would bake a use-case assumption into a
   general-purpose library.
 - **Still-open API choices (§7):** a `Client(cache=…, min_interval=…, user_agent=…)` object vs. these
@@ -259,9 +287,9 @@ def set_cache(path: str) -> None: ...
 
 ## 3. The data contract, in code
 
-The contract (requirements §3) is the whole interface with `gddkit`; it must be produced identically
-every time. Each output is an `xarray.DataArray` with dims `(time, y, x)` (or `(time,)` for a point),
-`NaN` for missing, coordinates carrying the CRS, and the provenance attributes below.
+The contract (requirements §3) is the whole interface to the consuming package; it must be produced
+identically every time. Each output is an `xarray.DataArray` with dims `(time, y, x)` (or `(time,)`
+for a point), `NaN` for missing, coordinates carrying the CRS, and the provenance attributes below.
 
 **Where each provenance value comes from:**
 
@@ -350,7 +378,7 @@ PrismClimateError
   the real shape rather than a single case.
 - **CI runs everything here, offline.** Anything that needs the live service stays a probe, never a
   test.
-- **This section is the plan and the fixtures; the detailed test list for each module is still a
+- **This section is the plan and the fixtures; the detailed list of tests for each module is still a
   conversation** held when that module is built (the primary review gate in `CLAUDE.md`).
 
 ---
@@ -361,9 +389,9 @@ PrismClimateError
 - **Single vs multiple variables.** One variable returns a `DataArray`, several return a `Dataset`,
   via **two named functions** (`get_grid` / `get_grids`) rather than one overloaded function. General
   rationale: a single-variable grid is PRISM's atomic product (one variable per request and package),
-  so the `DataArray` is the natural atom and the `gddkit` contract type, carrying its own units and
-  provenance; fetching several variables at once is a common need, and since all PRISM variables for
-  one date/region/resolution share the exact grid, a `Dataset` assembles them losslessly; and two
+  so the `DataArray` is the natural atom and the contract type, carrying its own units and provenance;
+  fetching several variables at once is a common need, and since all PRISM variables for one
+  date/region/resolution share the exact grid, a `Dataset` assembles them losslessly; and two
   functions, each with a single return type, read more clearly than one function whose return type
   depends on its argument. Two consequences the design must honour: **(a)** units and per-variable
   provenance (element, release date, grid count, dataset type, hash) live on each member `DataArray`;
@@ -378,15 +406,23 @@ PrismClimateError
   changes with the decision.
 - **Output shape** — Tim's call; the proposed `(time, y, x)` is very likely, so most code can assume
   it with low rework risk.
-- **API shape (remaining)** — a `Client` object vs. module-level functions; how the cache and pacing
-  are configured (argument / env var / config file); sync-only now vs. an opt-in async variant later.
-- Pinned regression values and how a numerics change is gated (per the versioning policy).
+- **API shape (remaining).** A `Client` object vs. module-level functions; how the cache and pacing
+  are configured; sync-only now vs. an opt-in async variant later. *Lean:* offer both a `Client` (for
+  configured use) and thin module functions that delegate to a default `Client`; take configuration
+  from constructor arguments, with an environment variable only for the cache location; ship sync-only
+  for `0.1.0` and revisit async only if a real need appears (the serial, 2-second-paced fetch
+  discipline discourages parallelism anyway).
+- **Pinned regression values.** *Approach:* pin a few decoded values from a fixture grid as expected
+  outputs, so any change that alters numbers fails a test and forces a deliberate `### Changed
+  numerics` changelog entry (the versioning policy). The pins are updated only when a change is
+  intended — which is the point.
 
 ---
 
 ## 8. Build order
 
-Inside-out, from requirements §11, each module landing with its tests behind the test-list gate:
+Inside-out, from requirements §11, each module landing with its tests behind the step where we agree
+on the list of tests before writing them:
 
 1. **`_endpoints`** — pure, cheap, no downloads; pins the URL shapes first.
 2. **`_fetch` + `_cache`** — the network layer and the store, with the `releaseDate`/`gridCount`
