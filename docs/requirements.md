@@ -480,10 +480,10 @@ an opt-in async variant later; whether `element` accepts a list.
 - **Writing output files.** The library returns `xarray` objects; the user writes them with
   xarray/rioxarray's own writers (`.to_netcdf`, `.rio.to_raster`, `.to_zarr`). A `save()` wrapper
   would only add a name to remember and a format to keep compatible, improving on none of them.
-- **Unit conversion** (e.g. °C→°F) for 0.1. PRISM serves °C and mm, and the library never restamps
-  them silently — its strongest guarantee is that it reads units rather than inferring them. A future
-  minimal, explicit opt-in that restamps the `units` attr could be added later, never as a default
-  and never as part of the data contract (§3).
+- **Unit conversion** (e.g. °C→°F) for 0.1 — PRISM serves °C and mm, and the library never restamps
+  them silently; reading units rather than inferring them is its strongest guarantee. A possible
+  future opt-in (explicit, never a default, never part of the §3 contract) is in the deferred list
+  (§9).
 - **Regions other than `us`** until PRISM implements them; **400m** until implemented.
 
 ---
@@ -582,7 +582,8 @@ BIL); the releaseDate path uses a single slash.
    most recent), a warning when a newer vintage exists, and perhaps a helper that lists available
    versions. PRISM keeps a `prior_versions/` directory on the data mirror that we have **not** probed,
    so pinning the scope and the API needs one more probe — of `prior_versions/`, to learn how older
-   normals are exposed. Decide whether to fold this into F8 or defer it.
+   normals are exposed. **Decided: deferred to a later release** (default stays the current vintage,
+   probe stays queued) — see the deferred-features list below.
 
 *(The main probe pass is resolved — see the "Resolved by the probes" list above. The only probe that
 may still be needed is the `prior_versions/` check in item 4, if normals version selection is taken
@@ -603,6 +604,25 @@ up.)*
    same probe from inside the Azure Container Apps job**, where unencrypted passive-mode FTP egress
    may be firewalled. Until that run, §5–§6 stand as written; if FTP lands, the CLAUDE.md
    "download-and-cache only" boundary is updated in the same change, with the reversal recorded.
+
+**Deferred to a later release (decided: post-0.1, in scope eventually).** Distinct from the
+non-goals (§8, out of scope on principle) and the open decisions above (undecided): these are
+features the library would take, deliberately held out of 0.1. Each records *why* and *what it waits
+on*, so a deferral is never a bare mention.
+
+| Feature | Why deferred | Waits on |
+| --- | --- | --- |
+| Unit conversion (°C→°F, opt-in) | keeps 0.1's "reads units, never infers" guarantee clean | a real user need; explicit, never a default, never in the §3 contract |
+| Normals version selection (older vintages) | 0.1 serves the current 1991–2020 vintage; default stays newest | a probe of the mirror's `prior_versions/` (queued) |
+| Remote read (open a COG from object storage) | 0.1 is local download-and-cache | resolving the "never byte-range" boundary (CLAUDE.md) — the one item here that touches a hard boundary |
+| int16 grid storage | ~halves a multi-decade archive; irrelevant for a few days | a probe of PRISM's COG compression; opt-in only, never a default |
+| Internal chunking / overviews | faster local clips if PRISM's COGs aren't internally tiled | a probe of the COG layout |
+| Direct shapefile (`.shp`) reading | shapely, GeoJSON paths, and geopandas duck-typing already cover geometry input | `pyogrio` as an optional extra, only if asked |
+| Async / concurrent fetching | sync matches the serial, paced fetch discipline; parallelism is deliberately discouraged | a real concurrency need — *not* resume, which is already in 0.1 (F2, §6) |
+
+Not on this list on purpose: **resumable fetches** are already in 0.1 (F2, §6 — a re-run skips what's
+already stored and continues from the first missing date), and the **FTP transport and API shape** is
+an open decision (#6 above, and the design spec), not a deferral.
 
 ---
 
