@@ -56,6 +56,7 @@ dev = [
   "pytest>=8",
   "mypy>=1.11",
   "ruff>=0.6",
+  "pre-commit>=3.5",   # runs .pre-commit-config.yaml hooks (ruff + gitleaks) on commit
 ]
 
 [tool.ruff]

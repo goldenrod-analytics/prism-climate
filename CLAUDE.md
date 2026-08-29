@@ -94,8 +94,8 @@ wrong, raise it — do not route around it.
 
 ### This repository owns PRISM access, and nothing downstream of it
 
-- **Do** implement PRISM fetching, caching, archive unpacking, and decoding to `xarray`. That
-  is what this library is for.
+- **Do** implement PRISM fetching (FTP first), storing, archive unpacking, and decoding to
+  `xarray`. That is what this library is for.
 - **Never compute degree days**, or any other derived agronomic value. That is `gddkit`. The
   failure mode this prevents: a helpful inline `calculate_gdd()` that works, gets depended on,
   and quietly makes the library boundary fictional.
@@ -105,27 +105,38 @@ wrong, raise it — do not route around it.
   serves °C and mm regardless of what its map graphics show; a PRISM "day" ends at 12Z, not
   local midnight. Guessing any of these silently corrupts a downstream degree-day sum.
 
-### Download-and-cache only — never byte-range, never parallel
+### Download whole grids over FTP — never byte-range, never parallel
 
-PRISM's rate limits make these architectural constraints, not courtesies (see
-`docs/requirements.md` §5–6 for the full reasoning).
+**Reversed 2026-08-29** (this was "download-and-cache only"): grids now come over PRISM's anonymous
+**FTP**, which has no documented per-file rate limit, and land in a **user-managed destination
+directory**, not a mandatory cache. The old boundary rested entirely on the HTTP web service's
+twice-per-Pacific-day cap; FTP removes that premise. What survives the reversal, and why:
 
-- No byte-range reads, `/vsicurl`, `/vsizip`, or partial-COG access. The access pattern is
-  foreclosed; if it looks possible, re-read the rate limit.
-- Fetch **serially**, at least 2 seconds apart. Any parallelism must be opt-in, capped, and
-  loudly documented — the blast radius is a shared office IP address.
-- **Never retry into a rate-limit rejection.** Retrying is what escalates to an IP block. Back
-  off and surface a clear error instead.
-- **Never discard the ancillary files** in a grid package (`.info.txt`, `.stn.csv`, `.xml`,
-  …). They are the evidence of which model run produced a grid.
+- **Still whole-file, never byte-range.** No `/vsicurl`, `/vsizip`, partial-COG, or byte-range reads.
+  A grid is a zipped COG fetched whole — foreclosed by the file's shape, not by the rate limit, so
+  this stands. (Reading a bare COG read-only from object storage is a *deferred* capability, `docs/requirements.md`
+  §9, not a live fetch path.)
+- **FTP is primary; the HTTP `/data/get/` endpoint is only a fallback for bytes**, and the metadata
+  services (`releaseDate`, `gridCount`) stay on HTTP — a directory tree cannot answer a version query.
+- **Fetch serially and politely.** FTP has no cap, but PRISM blocks by **IP address**, and a shared
+  cloud egress address widens the blast radius — so stay serial, paced, and identified, reusing one
+  control connection rather than opening many. Any parallelism must be opt-in, capped, and loudly
+  documented.
+- **Never retry into a rate-limit rejection** on the HTTP fallback. Retrying is what escalates to an
+  IP block. Back off and surface a clear error instead.
+- **Never discard the ancillary files** in a grid package (`.info.txt`, `.stn.csv`, `.xml`, …). They
+  are the evidence of which model run produced a grid.
 
-### The cache is correctness, not performance
+See `docs/requirements.md` §2, §5–§6, and §9 #6 for the full reasoning and the recorded reversal.
 
-A cache miss that should have been a hit doesn't cost latency — it costs the ability to fetch
-that grid at all for the rest of the day. And which grid *vintage* the cache serves changes a
-user's numbers with nothing in their code to show it. Treat cache and staleness logic as
-numerical semantics: freshness is decided by the release-date service, never by
-re-downloading. See `docs/requirements.md` §5.
+### The store is a convenience now — but staleness is still correctness
+
+The mandatory-cache rule is gone with the FTP swap (above): over FTP a miss costs latency, not the
+ability to fetch that grid at all today, so the destination directory is an ordinary convenience — no
+eviction, no size limits, the user manages it. **But which grid *vintage* the store serves still
+changes a user's numbers with nothing in their code to show it.** So freshness is still decided by the
+release-date service, **never** by re-downloading, and store-and-staleness logic is still treated as
+numerical semantics. See `docs/requirements.md` §5.
 
 ### Never commit secrets, client data, or unvetted PRISM grids
 
