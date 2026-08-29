@@ -21,6 +21,9 @@ venv/
 data/
 scratch/
 
+# Local client-name list for the commit guard — must never be committed (that's the point)
+scripts/forbidden-terms.local
+
 # OS and editor cruft
 .DS_Store
 *.swp

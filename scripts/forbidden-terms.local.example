@@ -1,0 +1,14 @@
+# Local, per-clone list of CLIENT / CUSTOMER names to block from commits.
+#
+# Copy this file to  scripts/forbidden-terms.local  and add the real names, one per line.
+# That copy is git-ignored on purpose: the whole point is that customer names never enter git,
+# so the list of them must not either. Generic business/IP phrases are baked into
+# check_forbidden_terms.py instead (those are not sensitive).
+#
+# One term per line. Case-insensitive, matched on word boundaries. Blank lines and #-comments
+# are ignored.
+#
+# Example (replace with the actual names for this engagement's client, in your local copy):
+#   Example University
+#   example-project-codename
+#   subject-matter-term
