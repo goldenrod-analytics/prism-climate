@@ -508,9 +508,11 @@ sequential `RETR`s (FTP has no bulk/directory download, so a year is one `RETR` 
 paced and identified like the HTTP probes, no retry into a failure. Same script is meant to be run
 from inside the Azure Container Apps job, which is the only place question (2) is truly decided.
 
-**Status.** Run 2026-08-28 from a workstation network. (1), (3), (4) answered; a grid fetched and
-verified byte-for-byte against the HTTP package. (2) answered **for this network only** — the ACA
-egress run is still owed and is Tim's to do (his infrastructure).
+**Status.** Complete. Run 2026-08-28 from a workstation network — (1), (3), (4) answered, a grid
+fetched and verified byte-for-byte against the HTTP package — and the decisive question (2) answered
+2026-08-29 from inside the deployed Azure Container Apps job (the environment the library will run in).
+**All four pass; FTP is the transport.** The requirements were rewritten to match the same day (§2,
+§5, §6, F1/F2/F5/F6/§7; open item §9 #6 resolved).
 
 **Finding (2026-08-28).**
 
@@ -547,22 +549,34 @@ egress run is still owed and is Tim's to do (his infrastructure).
   folder is `LIST` + one `RETR` per file — so fetching a year costs one transfer per day either way;
   the only efficiency over HTTP is reusing the control connection.
 
-**Open — the decisive test.** Whether a **passive FTP data connection opens from inside an ACA
-job** (unencrypted FTP + passive mode is exactly what egress rules block). Run `probe_ftp.py` there:
-a hang or error on the first `LIST` is the answer, and it decides the whole transport question. Also
-worth re-running the 200-`RETR` longevity check from inside the job, since a firewall can interrupt
-a long-lived connection differently than a workstation network does.
+**Resolved — the decisive test passed (2026-08-29).** Run from inside the deployed Azure Container
+Apps job against the live service, the probe **connected, listed a full year (366 entries in
+`time_series/us/an/800m/tmin/daily/2024`), and pulled 5 grids totalling 270 MB at ~21.8 MB/s**
+(against ~9.9 MB/s from a laptop). Passive-mode data transfer — the one genuinely uncertain piece,
+since passive FTP opens a second connection on a high port that a restrictive egress policy refuses —
+is **not blocked**: 270 MB moved. One control connection carried the five sequential `RETR`s without
+a per-file reset. Five files is polite, not exhaustive — it does not prove a connection survives
+thousands of retrievals, or that PRISM tolerates sustained transfer — so a real backfill should ramp
+up gradually rather than hammer (PRISM blocks by IP, and a shared cloud address widens the blast
+radius). At ~21.8 MB/s a 300–600 GB archive is ~4–8 hours of transfer: a start-it-overnight job, not
+an impossible one, and the constraint is wall-clock, not the two-per-day HTTP cap.
 
-**Feeds back into requirements (flagged, not yet edited — pending the ACA run and Tim/Melanie's
-decision):** if FTP lands, §2 gains FTP as a grid source; §5 is rewritten (no mandatory cache; a
-user-managed destination directory; the rate limit stops being the architectural constraint); §6's
-pacing and refusal memory narrow to the HTTP metadata calls; F2 drops any bulk-mode assumption. The
-CLAUDE.md "download-and-cache only" boundary would be updated in the same change, since that boundary
-was written on the HTTP-only premise this probe overturns. (Tracked as open item §9 #6.)
+**Directory order — corrected from Azure too.** A path built from the documented PDF order
+(`category / region / resolution / dataset / …`) returned `550 No such file or directory`; the live
+server serves `category / region / dataset / resolution / …` — dataset `an`/`lt` **before**
+resolution — matching the 2026-08-28 workstation walk. A `550` reads like a network failure rather
+than a path bug, so `_endpoints` must be built from the live order, not the PDF (§2).
 
-**Conclusion — the rule is confirmed.** A daily grid is *provisional* while its grid count is below
-8 (7 monthly) and *stable* once the count reaches the maximum. The library's stable/provisional
-boundary is the newest data date currently at count 8 (2026-01-31 as of today). The release date is
-a separate, finer signal: it advances with each version and can move even a matured grid if PRISM
-reprocesses it, so cache staleness is decided by comparing the stored release date against the live
-one — not by the count alone.
+**Folded into requirements (2026-08-29).** §2 gains FTP as the primary grid source (with the
+corrected tree order); §5 replaces the mandatory cache with a user-managed destination directory (the
+rate limit stops being the architectural constraint); §6 narrows pacing and refusal memory to the
+HTTP calls; F1/F2/F5/F6 and the illustrative API in §7 follow; open item §9 #6 is resolved. The
+CLAUDE.md "download-and-cache only" boundary is reversed in the same change, with the reversal and its
+reasoning recorded (§9 #6, and CLAUDE.md).
+
+**Conclusion — FTP is the grid transport.** Anonymous FTP delivers the byte-identical grid package,
+reuses one control connection across many `RETR`s, and is reachable from the restrictive cloud egress
+environment that gated the decision. Grids come over FTP; only the metadata services (`releaseDate`,
+`gridCount`) stay on HTTP, since a directory tree cannot answer a version query. The one loose end is
+sustained-transfer behaviour at backfill scale (hundreds to thousands of `RETR`s), to be learned
+gradually during a real backfill rather than by a deliberate stress test that risks an IP block.

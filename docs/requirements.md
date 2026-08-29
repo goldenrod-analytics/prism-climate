@@ -1,14 +1,16 @@
 # prism-climate — Requirements
 
-**Status:** Draft for review (Tim). The authoritative, standalone statement of what the library must do, grounded in the verified PRISM web service documentation.
+**Status:** Draft for review (Tim). The authoritative, standalone statement of what the library must do, grounded in the verified PRISM web-service and FTP documentation and the live services.
 **Author:** Melanie, with Claude Code.
-**Date:** 2026-08-27.
+**Date:** 2026-08-27 (FTP transport folded in 2026-08-29).
 
 **Source documents and precedence** (when they disagree, higher wins):
-1. The **live PRISM web service** at `services.nacse.org` — verify empirically where noted.
-2. **PRISM *Gridded Dataset Downloads via Web Service*** PDF (rev. 26 Mar 2025) — the service now
-   in effect after the 1 Oct 2025 migration. PRISM's own website prose is sometimes stale; trust the service doc over
-   the website.
+1. The **live PRISM services** — the web service at `services.nacse.org` and the FTP tree at
+   `prism.oregonstate.edu` — verify empirically where noted.
+2. **PRISM *Gridded Dataset Downloads via Web Service*** PDF (rev. 26 Mar 2025) and the companion
+   **FTP** PDF (rev. 26 Mar 2025) — the services now in effect after the 1 Oct 2025 migration. PRISM's
+   own website prose, and its PDFs, are sometimes stale; trust the live service over both (the FTP
+   tree order in §2 is one such correction).
 
 Two companion docs own things this document does **not** re-derive: `docs/context/packaging-handoff.md`
 (build backend, `pyproject.toml`, Trusted Publishing, CI, and generalized release policy — its concrete decisions appear in the packaging and build-sequence sections, §10–11) and `distribution-options.md` (private).
@@ -23,7 +25,7 @@ Two companion docs own things this document does **not** re-derive: `docs/contex
 ## 1. Purpose
 
 `prism-climate` is an unofficial Python client for PRISM gridded climate data (Oregon State /
-NACSE). It fetches, caches, and normalizes PRISM grids into a documented `xarray` form with
+NACSE). It fetches, stores, and normalizes PRISM grids into a documented `xarray` form with
 provenance sufficient to reproduce a result later, plus basic local spatial subsetting. It knows
 everything true about PRISM and nothing about any particular downstream science or use case.
 
@@ -42,12 +44,59 @@ application-side — forecasting, ensembling, detrending, domain-specific modeli
 
 ---
 
-## 2. PRISM web service — verified facts
+## 2. PRISM data access — verified facts
 
 These pin down the requirements; they are not design choices. Verified against the web-service PDF
-(26 Mar 2025) and the live `services.nacse.org` examples.
+(26 Mar 2025), the FTP PDF (26 Mar 2025), the live `services.nacse.org` examples, and the live FTP
+tree at `prism.oregonstate.edu`.
 
-**Data endpoint (one grid per request):**
+**Two transports, two jobs.** PRISM serves the same grids two ways, and the library uses each for
+what it is good at:
+- **FTP is the primary grid transport.** Grids are plain files on an anonymous FTP server, with no
+  documented per-file rate limit — so bulk and repeat fetching carry none of the web service's
+  twice-per-day risk. This is where the bytes come from.
+- **The HTTP web service carries the metadata, and is the fallback for bytes.** Two query services,
+  `releaseDate` and `gridCount`, answer "what version is this date at?" — and a directory tree cannot
+  express a query, so those stay on HTTP. The same service can also hand back a grid, but under a
+  hard rate limit (below), so the library asks it for a grid only when FTP is unavailable.
+
+This split decides the rest of the architecture: it is why the store is a convenience rather than a
+mandatory cache (the destination-directory section, §5), and why the fetch discipline narrows to the
+HTTP calls (§6). It was gated on one live check — that a passive-mode FTP connection opens from a
+restrictive cloud environment whose egress a firewall might block — now confirmed (2026-08-29,
+probes/findings.md §5).
+
+**FTP grid access (the primary transport).** Anonymous FTP at `prism.oregonstate.edu`, mirrored over
+HTTPS at `data.prism.oregonstate.edu`; no credentials, and the same COG grid-package `.zip` as the
+web service — byte-for-byte identical (verified, probes/findings.md §5). The path:
+```
+ftp://prism.oregonstate.edu/time_series/<region>/<an|lt>/<res>/<element>/<timestep>/<year>/
+    prism_<element>_<region>_<resToken>_<date>.zip
+```
+- **Tree order — corrected against the live server.** The FTP PDF lists the tree as
+  `category / region / resolution / dataset / …`, but the server serves
+  `category / region / dataset / resolution / …`: the **`an`/`lt` dataset segment comes *before*
+  resolution**, not after (verified 2026-08-27, and again from a cloud egress environment 2026-08-29;
+  probes/findings.md §5). A path built from the documented order returns `550 No such file or
+  directory`, which reads like a network failure rather than a path bug — so `_endpoints` must be
+  built from the live order, not the PDF. The live-service precedence rule (§0) applies: the server
+  wins over the PDF.
+- `<an|lt>`: the modeled all-networks dataset (`an`) or the long-term 800m monthly dataset (`lt`).
+  **We want `an`** — the same choice as the web service's "do not append `/lt`" rule below.
+- `<res>` is `4km`/`800m`, and `<resToken>` in the filename is `25m`/`30s` — the same token pair as
+  the web service. `<timestep>` is `daily` or `monthly`; the annual grid is the bare-year file inside
+  `monthly/`.
+- **No bulk or directory download.** FTP has no "fetch a whole folder" operation — a client pulling a
+  directory issues one `RETR` per file. So a date range costs one transfer per date either way; the
+  only efficiency over the web service is reusing one control connection across many `RETR` calls,
+  which held across 200 sequential fetches from a workstation and a shorter run from a cloud
+  environment (probes/findings.md §5). This is why fetching stays a per-file loop (F2), not a bulk
+  pull.
+- **No metadata over FTP.** The tree holds files, not answers: nothing in it says which version or
+  release date a date sits at. So version awareness and staleness stay on the HTTP metadata services
+  (below, and §4), whichever transport delivered the grid.
+
+**HTTP data endpoint (metadata, and a fallback for grids)** — one grid per request:
 ```
 https://services.nacse.org/prism/data/get/<region>/<res>/<element>/<date>[?format=nc|asc|bil]
 ```
@@ -61,9 +110,10 @@ https://services.nacse.org/prism/data/get/<region>/<res>/<element>/<date>[?forma
 - `/lt` suffix requests the long-term (LT) 800m monthly dataset instead of the default all-networks
   (AN) dataset. **We want AN** — do not append `/lt`.
 
-**Response shape.** A request returns a **zip archive, not a raster**. The filename comes back in
-the **`Content-Disposition` header**, not the URL — the client must read the header, not derive a
-name from the request. Naming scheme: `prism_<variable>_<region>_<resolution>_<time_period>.zip`,
+**Response shape.** Either transport returns a **zip archive, not a raster**. Over FTP the filename
+*is* the path — no header to parse. Over the HTTP endpoint the filename comes back in the
+**`Content-Disposition` header**, not the URL, so an HTTP grid fetch must read the header rather than
+derive a name from the request. Naming scheme (identical on both): `prism_<variable>_<region>_<resolution>_<time_period>.zip`,
 where resolution in the *filename* appears as `15s`/`30s`/`25m` (= 400m/800m/4km) — **different
 tokens** from the `4km`/`800m` used in the request path.
 
@@ -133,17 +183,20 @@ Two cautions the schedule prose alone would miss, both confirmed live:
   agrees with the service on current-code (16.2) grids but drifts on older vintages, so it is not a
   substitute (see the Grid Count bullet above).
 
-**Rate limits — a hard architectural constraint.** Download activity is
-continuously monitored. **If a file is downloaded twice in one Pacific-time calendar day, no further
-downloads of that file are allowed until the count resets at the next Pacific midnight.** (Verified
-2026-08-27, probes/findings.md §2 — the refusal message reads "more than twice in one day (Pacific
-local time)"; this is a Pacific *calendar day*, not a rolling 24-hour window.) Repeated excessive activity may cause **IP address blocking**. PRISM's own sample script
-sleeps **2 s** between requests; treat that as a floor. This makes caching **mandatory**: a cache
-miss doesn't cost latency, it costs the ability to fetch that grid at all for the rest of the day.
+**Rate limits on the HTTP grid endpoint (the reason FTP is primary).** Download activity on the web
+service is continuously monitored. **If a file is downloaded twice in one Pacific-time calendar day,
+no further downloads of that file are allowed until the count resets at the next Pacific midnight.**
+(Verified 2026-08-27, probes/findings.md §2 — the refusal message reads "more than twice in one day
+(Pacific local time)"; this is a Pacific *calendar day*, not a rolling 24-hour window.) Repeated
+excessive activity may cause **IP address blocking**. This cap is exactly why grids come over FTP,
+where no such limit is documented (above). It still governs the two HTTP paths that remain — the
+metadata services and the grid fallback — so PRISM's own **2 s** sleep between requests is kept as a
+floor there. What changes is that a cache miss is no longer a lost day: over FTP the same grid can be
+re-fetched freely, so caching becomes a **convenience, not a correctness requirement** (§5).
 
-**How a refusal looks on the wire (verified 2026-08-27, probes/findings.md §2).** A rate-limit
-refusal comes back as **HTTP 200** with `Content-Type: application/octet-stream` — a success status
-and a real content type. The tell is the `Content-Disposition` filename, which is
+**How a refusal looks on the wire, on the HTTP fallback (verified 2026-08-27, probes/findings.md §2).**
+When the library does fall back to the HTTP grid endpoint, a rate-limit refusal comes back as **HTTP
+200** with `Content-Type: application/octet-stream` — a success status and a real content type. The tell is the `Content-Disposition` filename, which is
 `<gridname>_error_msg_<N>.txt` (a `.txt`) instead of the `.zip` a grid returns, and the body is a
 short plain-text warning. **So a 200 is not proof of a grid — the client must check that the payload
 is actually a zip before accepting it,** and must raise a distinct, non-retryable error on a refusal
@@ -277,20 +330,25 @@ tmin/tmax it's given. So PRISM's 12Z day definition — now established (the ver
 ## 4. Functional requirements
 
 **F1 — Fetch one grid.** Given element, resolution, date, region → retrieve the COG grid package for
-one day/month/year. Read the filename from the `Content-Disposition` header.
+one day/month/year over FTP (§2); the filename is the path. On the HTTP fallback, read the filename
+from the `Content-Disposition` header instead.
 
 **F2 — Fetch a date range or a date list.** Given an element and either a contiguous date range or
 an explicit list of dates → retrieve every grid in it, sequentially and politely paced (the
 fetch-discipline rules, §6), and **resumable** so a long fetch survives interruption without
 restarting. Accepting a list, not only a contiguous range, matters for a scattered backfill — a
-handful of specific dates that a range would force to fetch everything in between.
+handful of specific dates that a range would force to fetch everything in between. **No bulk mode:**
+FTP has no directory download, so a range is a per-file loop of `RETR` calls over one reused control
+connection (§2), not a folder pull. Resumability falls out of the destination directory — a re-run
+skips the dates already written and continues from the first missing one (§5); nothing separate
+records progress.
 
 **F3 — Decode to the contract.** Unzip → read the COG into an `xarray.DataArray` with correct
 CRS/coords/`NaN`, set `units`, parse `.info.txt` (for `PRISM_DATASET_TYPE`) and `.stn.csv`, and
 stamp all provenance attrs (the data contract, §3). Stack a range into a `(time, y, x)` cube along `time`.
 
 **F4 — Version awareness.** Expose each grid's release date, grid count (1–8), and whether it is
-provisional or stable (per the version-signal definition in the verified-facts section, §2). Support checking a cached grid's version against
+provisional or stable (per the version-signal definition in the verified-facts section, §2). Support checking a stored grid's version against
 the live service **without downloading the grid** — that is exactly what the releaseDate service
 (with ranges) is for — so a consumer can decide when to re-fetch. Also expose the current
 **stable/provisional boundary** directly: a call that returns the cutoff data date, so a consumer can
@@ -301,20 +359,37 @@ cutoff moves, the boundary date used to classify a grid is recorded in its prove
 can be re-checked later instead of becoming a bare bool whose meaning depended on when it was
 computed.
 
-**F5 — Local spatial subsetting.** All subsetting happens **locally, after the full grid is on
-disk** (server-side subsetting is foreclosed — scale & cache, §5). Scope: clip/mask to a **bounding box, an
-arbitrary polygon or multipolygon, or a list of geometries** (cells outside the geometry become
-`NaN` — a mask, not an aggregation; a multipolygon and a list of geometries cost no extra code, since
-the containment test vectorizes over them the same way), and extract a `(time,)` series at a point by
-**nearest cell** (no interpolation; a point may be given as `lon`/`lat` or a shapely `Point`). Outputs are
-contract-shaped and carry the CRS. Subsetting never changes what the cache holds: the cache always
-stores the full CONUS grid (§5), and a subset is derived from it on read — so one cached grid can
-serve a bbox clip, a polygon mask, and a point extraction without ever being re-fetched.
+**F5 — Spatial extent at fetch; masking and point extraction on read.** All spatial work is still
+**local, after a grid is on disk** (server-side subsetting is foreclosed — §5), but it splits into
+two phases, and the split is deliberate.
+- **Fetch defines the extent.** A fetch takes a geometry — a point, a polygon or multipolygon, or a
+  list of them (points are just degenerate polygons, so they need no special case) — unions it, takes
+  its **bounding box plus a small buffer**, and crops every grid to that box as it is written (§5).
+  That box is the destination's one extent, recorded in the manifest (§7). Fetching **defines the
+  area; it does not mask** — the stored raster is the rectangle, so a mask nobody planned at fetch
+  time can still be applied later.
+- **Masking is opt-in, never the fetch default.** Setting the cells outside (or inside) a geometry to
+  `NaN` is a separate, irreversible choice, so it is asked for rather than assumed: available at fetch
+  and, more usually, at load time as a `mask` option (outside / inside / none). A raster is always
+  rectangular, so a mask fills cells with `NaN`; it does not shrink the grid. A multipolygon or a list
+  of geometries costs no extra code, since the containment test vectorizes over them the same way.
+- **Point extraction takes one or more points → `(time, point)`.** Extract a series at a point by
+  **nearest cell** — no interpolation, which would invent a value PRISM never modeled. Points may be
+  `lon`/`lat` or shapely `Point`s, singly or as a list. The library adds the two things that
+  otherwise go silently wrong: the CRS transform, and flagging any point that falls outside the grid
+  (its value is `NaN` — but so is ocean, so the two must be told apart).
 
-**F6 — Cache (mandatory, the primary interface).** Persist fetched data so a repeated request is
-served from disk and **never re-downloaded**; re-fetching requires an explicit override. The cache
-is what keeps the package usable under PRISM's limits and what makes results reproducible. Detail in
-the scale & cache section (§5).
+Outputs stay contract-shaped and carry the CRS (§3). A geometry wider than a destination's stored
+extent is an error, not a silently smaller answer; a geometry entirely outside CONUS is an error
+naming both bounds; partly outside → crop to the intersection and warn, since that usually means a
+CRS mistake rather than an intention.
+
+**F6 — Destination directory (user-managed).** Write fetched grids to a directory the user controls,
+with a `manifest.json` recording the release date, grid count, and the extent it covers. A repeated
+request is served from disk, not re-downloaded; replacing a stored grid takes an explicit request.
+The directory is what makes results reproducible; unlike the old mandatory cache it is a convenience,
+not a correctness requirement, because FTP lets a miss be re-fetched freely (§5). No eviction, no size
+limits, no automatic index — those are deferred (§9). Detail in §5.
 
 **F7 — Preserve ancillary grid-package files** (`.stn.csv`, `.info.txt`, `.xml`, `.prj`, …) as
 provenance rather than discarding on unpack.
@@ -328,74 +403,107 @@ not apply; provenance records the normals period and vintage in place of a relea
 
 ---
 
-## 5. Scale, cost, and the cache
+## 5. Scale, cost, and the destination directory
 
-**Byte-range reads are NOT available — design around it.** The access pattern is foreclosed at three
-independent levels: (1) the COG is inside a zip, not a bare `.tif`; (2) the URL is a dynamic
-endpoint resolved server-side, with the real filename in a header — nothing addressable to seek
-within; (3) the rate limit makes a windowed read (many requests against one URL) self-defeating —
-one windowed read would exhaust the twice-per-Pacific-day budget on the first tile. **This is
-download-and-cache, not lazy remote access.**
+**Byte-range reads are NOT available — design around it.** A grid still arrives as a whole file:
+(1) the COG is inside a zip, not a bare `.tif`, so there is nothing to seek within; (2) FTP and the
+HTTP endpoint both transfer a whole file, not a byte window. **This is download-a-whole-grid, not
+lazy remote access** — the same conclusion as before, now resting on the file's shape rather than on
+the rate limit. (Reading a bare COG *from object storage* is possible once a grid has been written
+out locally and re-published there — a deferred, read-only capability, §9 — but it is not how grids
+are fetched from PRISM.)
 
-**Cost, stated plainly.** Every request returns a **full-region grid** (CONUS at the chosen
-resolution — ~5,750 × 3,250 cells at 800m), because there is no server-side sub-region fetch. A
-caller who wants a single field still downloads the whole grid and crops locally. So fetching a long
-date range is **bandwidth- and disk-bound, not request-count-bound**. Distinct dates are not
-throttled — the twice-per-Pacific-day limit is *per file* — so at the 2-second floor, N dates take
-about 2N seconds. What dominates is bytes on disk: an 800m grid is ~25× the size of a 4km grid. Implications
-for the library: offer subsetting (F5) so a caller works with
-only the area it needs (the cache still holds the full grid — see cache requirements below), and make
-**resolution an explicit choice** (the open-decisions list, §9) so the 25× difference is never a silent default.
+**Cost, stated plainly.** Every fetch returns a **full-region grid** (CONUS at the chosen resolution
+— ~5,750 × 3,250 cells at 800m), because PRISM offers no server-side sub-region fetch. A caller who
+wants a single field still downloads the whole grid and crops it locally. So a long date range is
+**bandwidth- and disk-bound, not request-count-bound**. Over FTP there is no per-file cap and no
+courtesy 2-second floor between distinct grids, so N dates cost about N back-to-back transfers — the
+constraint is wall-clock and disk, not a throttle. A whole 45-year archive at 800m is hundreds of
+gigabytes and hours of transfer, which shapes the resumability story (F2) far more than any rate
+limit does. What dominates is bytes on disk: an 800m grid is ~25× the size of a 4km grid. So the
+library offers subsetting (F5), so a caller keeps only the area it needs, and makes **resolution an
+explicit choice** (the open-decisions list, §9) so the 25× difference is never a silent default.
 
-**Cache requirements:**
-- **Cache full-region grids only.** The cache stores the complete CONUS grid exactly as downloaded;
-  spatial subsets (F5) are computed on read and never persisted as cache entries. This keeps the
-  cache from ballooning into one stored copy per bounding box, and it is why the cache key carries no
-  spatial component — a subset request can never be handed a differently-cropped grid.
-- **Key on** `(element, region, resolution, date, dataset_type)`.
-- **Store alongside** the data: the content hash, the release date, and the grid count.
-- **Never decide freshness by re-downloading.** Query releaseDate (ranges → one call per season) and
-  compare against what's cached.
-- A grid that meets the **stable definition in §2** — update number maxed, older than six months,
-  release date no longer advancing — may be treated as stable and never re-fetched.
-- Make **"this cached grid is provisional"** a queryable property, so a user can ask which parts of
-  an analysis rest on data that may still move.
-- A cache **hit must never touch the network**; a version check (F4) may.
+**The destination directory (this replaces the mandatory cache).** Because FTP has no per-file cap, a
+miss costs latency, not the ability to fetch at all — so the store stops being a correctness concern
+and becomes an ordinary convenience. The bytes still have to land somewhere; that somewhere is a
+**directory the user controls**, not a managed cache. No eviction, no size limits, no automatic
+index — for a user who wants CONUS grids it is simply where the output goes.
 
-**Cache format is an open DECISION (the open-decisions list, §9).** Options: a directory of zips + sidecar manifest;
-extracted COGs + JSON metadata; or a small **SQLite index over a blob directory**. SQLite is the
-leaning option (cleanest release-date bookkeeping and concurrent access, at the cost of a less
-inspectable cache), but it is unresolved. **Do not pick a default — this is Tim's call.**
+- **Grids cropped to the destination's extent.** A destination covers one geometry (F5, §7): each
+  grid is fetched whole from PRISM, cropped in memory to that geometry's bounding box (plus a small
+  buffer), and written cropped — the full CONUS zip is discarded, not stored. Every grid in a
+  destination shares that one extent, so a mask or a point extraction computed on read never needs a
+  re-fetch. A different area is a different destination — which FTP makes cheap, since it lets you
+  re-fetch freely. (This reverses the old full-CONUS cache: that stored the whole grid because the
+  rate limit made re-fetching a different crop impossible; FTP removes that reason.)
+- **A `manifest.json` records what the filenames cannot** — keyed on
+  `(element, region, resolution, date, dataset_type)`: the content hash, the release date, the grid
+  count, the geometry this directory covers (the fetch extent, F5 and §7), and any grid that was
+  requested but refused. It is a small metadata file beside the grids, not a database.
+- **Don't re-download what you already have.** A date already present is served from disk, not
+  re-fetched; replacing a stored grid takes an explicit request. This is also how a range fetch
+  resumes after an interruption — the directory *is* the progress marker (F2).
+- **Freshness is never decided by re-downloading.** A staleness check queries the releaseDate service
+  (ranges → one call per season) and compares against the release date in the manifest. **Opening the
+  directory touches no network**; a version check (F4) may. A stored grid whose release date still
+  matches the live one is used as is.
+- **"This stored grid is provisional" stays queryable** from the manifest, so a user can ask which
+  parts of an analysis rest on data that may still move.
+- **No session state.** Opening a directory (`pc.open(dir)`, §7) reads the manifest and returns a
+  handle indistinguishable from the one a fetch returned — so a long-running process and a fresh one
+  never disagree about what the directory holds.
+
+**Store format — resolved: a directory of grid zips plus a `manifest.json`.** The FTP swap settles
+what was an open call: with no mandatory cache, the store is the plainest thing that works — the zips
+as downloaded, and one JSON sidecar for the metadata the filenames don't carry. The heavier options
+once on the table (a SQLite index, an eviction policy, size limits) are **deferred, not chosen**
+(§9): they are grid *management*, worth adding only if a user's directory outgrows what a plain
+folder handles. The README says plainly that the directory grows without bound and the user manages
+it.
 
 ---
 
 ## 6. Non-functional requirements, fetch discipline & guardrails
 
-From the PRISM download limits and access constraints:
+From PRISM's access constraints. The discipline now differs by transport: the hard rate-limit
+machinery attaches to the HTTP calls, while FTP asks mainly for good-citizen behaviour.
 
-- **Download-and-cache only.** No byte-range, no `/vsicurl`, no `/vsizip`, no streaming partial COGs.
-  the scale & cache section (§5) is a finding, not a preference — if it looks possible, re-read the rate limit.
-- **Pacing:** **≥2 s between requests**, configurable but **never** defaulted lower.
-- **Retry** with exponential backoff on **5xx and timeouts** only. **Never retry on a rate-limit
-  rejection** — retrying is what escalates to an IP block. *(A rejection arrives as HTTP 200 with an
-  `_error_msg_<N>.txt` filename, not a 4xx — so detect it by the payload, not the status; verified,
-  the verified-facts section, §2.)*
-- **Remember a refusal; don't re-request it.** When PRISM refuses a grid, record the refusal (with
-  its Pacific date) and do not request that same grid again until the limit resets at the next
-  Pacific midnight — re-requesting a refused grid is itself an offense that pushes toward an IP block.
-  This is why "never retry" is not enough on its own: a later, *independent* request for the same
-  grid (from a loop, a retry wrapper, or another pipeline stage) must be short-circuited too. The
-  record is not a permanent cache entry; it expires on its own at the Pacific-day boundary.
+- **Download whole grids — no partial or remote reads.** No byte-range, no `/vsicurl`, no `/vsizip`,
+  no streaming a partial COG. A grid is a zipped file fetched whole (§5) — a finding about the file's
+  shape, not a preference; if it looks possible, re-read §5.
+- **FTP is the primary grid transport; the HTTP endpoint is the fallback.** Grids come over anonymous
+  FTP (§2), reusing one control connection across a run rather than opening one per file. The library
+  drops to the HTTP grid endpoint only when FTP is unavailable, and that fallback is subject to
+  everything below.
+- **Pace, and don't hammer.** PRISM's own sample script sleeps **2 s** between requests; keep that as
+  the floor for the HTTP calls (metadata and any grid fallback), configurable up, never down. FTP has
+  no documented per-file cap, but PRISM blocks by **IP address**, so stay polite there too — serial, a
+  modest pace, one reused connection — rather than opening many transfers at once.
+- **Retry** with exponential backoff on **5xx and timeouts** only, and **never into a rate-limit
+  rejection** — retrying a refusal is what escalates to an IP block. *(On the HTTP fallback a
+  rejection arrives as HTTP 200 with an `_error_msg_<N>.txt` filename, not a 4xx — detect it by the
+  payload, not the status; §2.)* Do not retry into an FTP failure either.
+- **Remember an HTTP refusal; don't re-request it.** This applies to the HTTP grid fallback — the
+  only path with a per-file cap. When PRISM refuses a grid there, record the refusal (with its
+  Pacific date) and do not request that same grid again until the limit resets at the next Pacific
+  midnight — re-requesting a refused grid is itself an offense that pushes toward an IP block. "Never
+  retry" is not enough on its own: a later, *independent* request for the same grid (from a loop, a
+  retry wrapper, or another pipeline stage) must be short-circuited too. The record expires on its own
+  at the Pacific-day boundary. Under FTP-first this rarely fires, but it still guards the fallback.
 - **Serial by default.** Any parallelism must be opt-in, capped, and documented loudly — a PRISM
-  block lands on the whole IP address that made the requests, cutting off PRISM for everything
-  behind that address, not just the offending call.
-- **Resumable bulk fetches** (F2): a 360-grid backfill survives interruption without restarting.
-- **Identify the client in the `User-Agent`.** Being identifiable is an asset.
+  block lands on the whole IP address that made the requests, cutting off PRISM for everything behind
+  that address (a shared cloud egress address included), not just the offending call.
+- **Resumable bulk fetches** (F2): a multi-year backfill survives interruption without restarting —
+  the destination directory records what has already landed, so a re-run skips it and continues from
+  the first missing date (§5).
+- **Identify the client.** Set a descriptive `User-Agent` on the HTTP calls, and use an identifying
+  role address as the anonymous-FTP password. Being identifiable is an asset.
 - **Reproducibility:** identical inputs + identical PRISM version ⇒ identical output; provenance
   attrs record which version, so a changed answer is always explainable.
 - **Never infer units, day boundaries, or CRS — read them, or raise.**
 - **No GDD math, no other data source, no biology, no imputation, no persistence strategy** beyond
-  the local cache.
+  the local destination directory.
 
 **Error behavior — fail loudly, never silently.** Every failure raises a clear, typed error that
 names what was requested. The library **never** returns an empty grid, a placeholder, or an
@@ -424,42 +532,53 @@ Each error carries enough to act on: the date and element, and whether the condi
 
 ## 7. Proposed public API (illustrative — the design spec finalizes it)
 
-Sketch only, to make the requirements concrete. Signatures provisional.
+Sketch only, to make the requirements concrete. Signatures provisional; the design spec finalizes
+them. The shape follows from the FTP-and-directory model (§5): a **fetch defines a destination** — an
+area plus dates written to a directory — and everything else reads from that destination.
 
 ```python
 import prism_climate as pc
 
-# F1 — one grid → DataArray (time=1, y, x), units + provenance set
-da = pc.get_grid(element="tmin", date="2025-05-01", res="800m", region="us")
+# F1/F2 — a fetch defines a destination: an area (geometry) + dates, written to a directory.
+# Grids come over FTP; the destination's extent is the geometry's bounding box (+ buffer), fixed here.
+grids = pc.fetch("~/prism/nm", element="tmin",
+                 dates=["2025-05-01", "2025-05-08", "2025-05-15"],   # a list, or start=/end=
+                 geometry=nm_counties, res="800m", region="us")
 
-# F2/F3 — a date range → (time, y, x) cube (resumable; full grids cached, subset returned)
-cube = pc.get_series(element="tmin", start="2025-04-01", end="2025-05-01",
-                     res="4km", bbox=(-107.0, 34.0, -106.0, 35.0))
+# Re-open an existing destination later — no session state; the manifest is the source of truth.
+grids = pc.open("~/prism/nm")
+grids.geometry                             # the area this destination covers
+grids.fetch(dates=["2025-05-22"])          # extend — geometry inherited, never re-passed
+grids.fetch(dates=stale, replace=True)     # version bump: re-fetch grids PRISM has re-released
 
-# F5 — local spatial ops
-sub   = pc.clip(cube, bbox=(-107.0, 34.0, -106.0, 35.0))   # rectangle → (time, y, x)
-mask  = pc.clip(cube, geometry=nm_polygon)                 # polygon mask → outside cells NaN
-point = pc.extract_point(cube, lon=-106.6, lat=34.4)       # nearest cell → (time,)
+# F3/F5 — load to the contract; masking is a load-time choice, not baked in at fetch
+da = grids.to_dataarray("tmin")                                # stored extent, no mask
+da = grids.to_dataarray("tmin", mask="outside")                # NaN outside the fetch geometry
+da = grids.to_dataarray("tmin", geometry=lake, mask="inside")  # mask a hole out
+ds = grids.to_dataset(["tmin", "tmax"])                        # several variables → Dataset
 
-# F4 — version awareness (no grid download)
-info = pc.release_info(element="tmin", start="2025-04-01", end="2025-05-01", res="800m")
-# -> per-date: {data_date, release_date, grid_count, provisional: bool, provisional_cutoff, data_url}
+# F5 — point extraction: one or more points → (time, point), nearest cell, CRS handled
+series = grids.extract_points(points=[abq, las], ids=["ABQ", "LAS"], crs="EPSG:4326")
 
-# F4 — the current stable/provisional boundary (Tim's request): one cutoff date,
-# so a consumer asks PRISM where the line sits today instead of hardcoding six months
-boundary = pc.provisional_boundary(element="tmin", res="800m")
-# -> the most recent data date that is already stable; anything after it is provisional
+# F4 — version awareness, HTTP metadata only, no grid download
+info     = grids.release_info(start="2025-04-01", end="2025-05-01")   # per-date release_date, grid_count
+boundary = pc.provisional_boundary(element="tmin", res="800m")       # today's stable/provisional cutoff
 
-# F8 — 30-year normals (1991–2020), same contract, from the FTP/HTTPS mirror (not the web service)
-norm = pc.get_normals(element="tmin", timestep="monthly", month=5, res="800m")
+# F8 — 30-year normals (1991–2020), same contract, from the FTP/HTTPS mirror
+norm = grids.fetch_normals(element="tmin", timestep="monthly", period="202005")
 
-# F6 — cache control
-pc.set_cache("~/.prism-climate")
+# prune or delete
+grids.remove(dates=["2025-05-01"], elements=["tmin"])   # returns what it removed; manifest stays coherent
+grids.destroy()                                         # remove the whole destination
 ```
 
-Open API questions for the spec: a `Client(cache=…, min_interval=…, user_agent=…)` object vs. module
-functions; how the cache and pacing are configured (argument / env var / config file); sync-only vs.
-an opt-in async variant later; whether `element` accepts a list.
+Open API questions for the spec: whether the module-level `fetch`/`open` are the only surface or a
+`Client(min_interval=…, user_agent=…, transport=…)` sits behind them; how a geometry is accepted (a
+shapely object, a path to GeoJSON, or anything duck-typing as a GeoDataFrame); the exact `mask` enum
+(`"outside"` / `"inside"` / `None`); whether `fetch(replace=True)` is one atomic operation or
+remove-then-fetch; and sync-only now vs. an opt-in async variant later. Opening a **remote** URI
+read-only (build a destination locally, publish it to object storage, open it from anywhere) is a
+deferred, read-only capability (§9), not part of 0.1.
 
 ---
 
@@ -477,10 +596,15 @@ an opt-in async variant later; whether `element` accepts a list.
   the caller's job (aggregation order is a project-level decision that should stay visible in project
   code). Clipping/masking to a bbox **or polygon** *is* in scope (F5); *aggregating* over one is not.
 - **Reprojection beyond exposing a usable CRS.** No plotting. (Normals **are** in scope — F8.)
-- **Cloud/object-store persistence, Zarr, imputation policy.**
-- **Writing output files.** The library returns `xarray` objects; the user writes them with
-  xarray/rioxarray's own writers (`.to_netcdf`, `.rio.to_raster`, `.to_zarr`). A `save()` wrapper
-  would only add a name to remember and a format to keep compatible, improving on none of them.
+- **Writing to a remote object store, and imputation policy.** The library never writes to S3 or
+  Azure Blob — credentials, multipart uploads, and concurrent writers are already handled by
+  `aws s3 sync` / `azcopy`. (Opening a destination *read-only* from a remote URI is a different thing:
+  a deferred, eventually-in-scope capability, §9 — not a non-goal on principle.)
+- **A `save()` wrapper for decoded outputs.** The library does write the fetched grid packages to the
+  destination directory (F6), but it does not wrap xarray's writers for the decoded arrays it
+  returns: a `DataArray`/`Dataset` is written by the user with `.to_netcdf`, `.rio.to_raster`, or
+  `.to_zarr`. A `save()` would only add a name to remember and a format to keep compatible, improving
+  on none of them.
 - **Unit conversion** (e.g. °C→°F) for 0.1 — PRISM serves °C and mm, and the library never restamps
   them silently; reading units rather than inferring them is its strongest guarantee. A possible
   future opt-in (explicit, never a default, never part of the §3 contract) is in the deferred list
@@ -513,7 +637,8 @@ document — a finding left only in `probes/findings.md` is a decision few users
 
 **Settled (record, don't reopen):**
 - **All-PRISM** data source — no URMA or other source (the non-goals, §8).
-- **No cloud-native PRISM mirror exists**, so download-and-cache stands (scale & cache, §5).
+- **No cloud-native PRISM mirror exists**, so a grid is downloaded whole (over FTP) rather than read
+  remotely by byte-range (scale & cache, §5).
 
 **Clarified by the web-service docs (the verified-facts section, §2):** native format is **COG** (not
 BIL); the releaseDate path uses a single slash.
@@ -567,10 +692,23 @@ BIL); the releaseDate path uses a single slash.
   unitless (`none`) for `soltrans`. Folded into the normals blocks and solar units table (the
   verified-facts section, §2) and the normals provenance attrs (the data contract, §3). Evidence:
   probes/findings.md §3.
+- **FTP as the primary grid transport** — resolved 2026-08-29. The decisive test (does passive-mode
+  FTP open from a restrictive cloud egress environment?) passed: the probe connected, listed a full
+  year, and moved 270 MB, so egress does not block it. FTP delivers the byte-identical grid package
+  as the web service and reuses one control connection across many `RETR`s; the live tree serves
+  `time_series/<region>/<an|lt>/<res>/…` (dataset *before* resolution, correcting the PDF). So grids
+  now come over FTP and the metadata services (`releaseDate`, `gridCount`) stay on HTTP. Folded into
+  §2 (FTP as a data source), §5 (destination directory replaces the mandatory cache), §6 (fetch
+  discipline narrows to the HTTP calls), and F1/F2/F5/F6/§7. **This reverses the earlier
+  "download-and-cache only" boundary; the reversal and its reasoning are recorded in item 6 below and
+  in CLAUDE.md.** Evidence: probes/findings.md §5.
 
 **Blocking TODOs (currently open):**
-1. **Cache format** (scale & cache, §5): a directory of zips + manifest, extracted COGs + JSON, or a
-   SQLite index over a blob directory (SQLite leaning, unresolved). **Tim's call.**
+1. **Cache format — RESOLVED (2026-08-29, follows from item 6).** With FTP landed and the *mandatory*
+   cache dropped (§5), the store is the plainest thing that works: a directory of grid zips plus a
+   `manifest.json`. The heavier options once weighed — a SQLite index, an eviction policy, size limits
+   — are **deferred, not chosen** (they are grid *management*, added only if a directory outgrows a
+   plain folder). No longer open.
 2. **Claim the PyPI name + configure pending Trusted Publishers** on PyPI *and* TestPyPI, keyed on the
    four constants that must never change once the publisher is configured (packaging §2, §6): org
    `goldenrod-analytics`, repo `prism-climate`, workflow `publish.yml`, environment `pypi`.
@@ -589,21 +727,32 @@ BIL); the releaseDate path uses a single slash.
 may still be needed is the `prior_versions/` check in item 4, if normals version selection is taken
 up.)*
 
-**Still needs Tim:**
+**Still needs Tim** (item 5; item 6 below is now resolved):
 5. **Confirm the output shape** before either package's code depends on it (the data contract, §3).
    Every output is a three-dimensional `(time, y, x)` array — time, north–south, east–west — and a
    point series is `(time,)`. The library never returns a fourth dimension; assembling any higher-
    dimensional stack (multiple years, an ensemble, a scenario axis) is the caller's job. This is the
    shape `gddkit` will be written to expect, so a later change here is a breaking change to the
    coupling between the packages.
-6. **FTP vs. HTTP for grid transport.** The review proposes fetching grids over PRISM's anonymous FTP
-   (no documented rate limit), which would drop the *mandatory* cache and rewrite §5–§6, keeping only
-   the metadata services (`releaseDate`, `gridCount`) on HTTP. The probe (probes/findings.md §5)
-   confirms FTP works, delivers the byte-identical grid package, and survives 200 sequential `RETR`s
-   on one connection — but from a workstation network. The decision is **gated on Tim running the
-   same probe from inside the Azure Container Apps job**, where unencrypted passive-mode FTP egress
-   may be firewalled. Until that run, §5–§6 stand as written; if FTP lands, the CLAUDE.md
-   "download-and-cache only" boundary is updated in the same change, with the reversal recorded.
+6. **FTP vs. HTTP for grid transport — RESOLVED (2026-08-29): FTP.** This was gated on one live check
+   — that unencrypted passive-mode FTP egress is not firewalled from the restrictive cloud environment
+   the library runs in. That probe passed (probes/findings.md §5): it connected, listed a full year,
+   and moved 270 MB, on top of the earlier workstation run that confirmed a byte-identical package and
+   200 sequential `RETR`s on one connection. So **grids now come over FTP, and only the metadata
+   services (`releaseDate`, `gridCount`) stay on HTTP.** The rewrite this drove: §2 adds FTP as the
+   grid source (with the corrected `dataset`-before-`resolution` tree order); §5 replaces the
+   mandatory cache with a user-managed destination directory (the rate limit stops being the
+   architectural constraint); §6 narrows the pacing and refusal memory to the HTTP calls; and the
+   functional requirements for fetching, subsetting, and the store (F1, F2, F5, F6) and the
+   illustrative API sketch (§7) follow.
+
+   **Reversal recorded.** This overturns the earlier "**download-and-cache only**" boundary, which was
+   written entirely on the HTTP web service's twice-per-Pacific-day rate limit. *Why it reverses:* that
+   limit was the sole reason the cache was mandatory and re-fetching was expensive — and FTP has no
+   such per-file cap, so a miss costs latency, not a lost day. "Download-and-cache" becomes
+   "download-whole-grids-to-a-directory": still no byte-range or partial-COG reads (the file's shape
+   forecloses those, §5), but the *cache-is-correctness* framing is gone. CLAUDE.md's boundary is
+   updated in the same change to match.
 
 **Deferred to a later release (decided: post-0.1, in scope eventually).** Distinct from the
 non-goals (§8, out of scope on principle) and the open decisions above (undecided): these are
@@ -614,15 +763,15 @@ on*, so a deferral is never a bare mention.
 | --- | --- | --- |
 | Unit conversion (°C→°F, opt-in) | keeps 0.1's "reads units, never infers" guarantee clean | a real user need; explicit, never a default, never in the §3 contract |
 | Normals version selection (older vintages) | 0.1 serves the current 1991–2020 vintage; default stays newest | a probe of the mirror's `prior_versions/` (queued) |
-| Remote read (open a COG from object storage) | 0.1 is local download-and-cache | resolving the "never byte-range" boundary (CLAUDE.md) — the one item here that touches a hard boundary |
+| Remote read (open a published destination read-only from a URI) | 0.1 fetches over FTP to a local directory; opening one from object storage is a separate read path | read-only remote `open()` via `fsspec`; the library still never *writes* to a remote store (§8). Reading a bare COG by byte-range from object storage is the one deferred item that touches the (now narrowed) no-partial-reads boundary (CLAUDE.md) |
 | int16 grid storage | ~halves a multi-decade archive; irrelevant for a few days | a probe of PRISM's COG compression; opt-in only, never a default |
 | Internal chunking / overviews | faster local clips if PRISM's COGs aren't internally tiled | a probe of the COG layout |
 | Direct shapefile (`.shp`) reading | shapely, GeoJSON paths, and geopandas duck-typing already cover geometry input | `pyogrio` as an optional extra, only if asked |
 | Async / concurrent fetching | sync matches the serial, paced fetch discipline; parallelism is deliberately discouraged | a real concurrency need — *not* resume, which is already in 0.1 (F2, §6) |
 
 Not on this list on purpose: **resumable fetches** are already in 0.1 (F2, §6 — a re-run skips what's
-already stored and continues from the first missing date), and the **FTP transport and API shape** is
-an open decision (#6 above, and the design spec), not a deferral.
+already stored and continues from the first missing date); the **FTP transport** is now resolved
+(#6 above), not deferred; and the **API shape** is finalized in the design spec, not held back.
 
 ---
 
@@ -646,22 +795,22 @@ prism-climate/                     # repo: goldenrod-analytics/prism-climate  (p
 ├── LICENSE                        # Apache-2.0 full text, first commit
 ├── CHANGELOG.md                   # starts at first commit; numerical-change policy stated at top
 ├── CONTRIBUTING.md                # DCO sign-off required (git commit -s)
-├── .gitignore                     # dist/, *.egg-info/, .venv/, __pycache__, cache dirs, any local data dir
+├── .gitignore                     # dist/, *.egg-info/, .venv/, __pycache__, any local destination/output dir
 ├── .pre-commit-config.yaml        # ruff (lint+format) + gitleaks/detect-secrets (secret scan is a hook, not a discipline)
 ├── src/
 │   └── prism_climate/             # import name (underscore); distribution name "prism-climate"
 │       ├── __init__.py            # public API (§7)
 │       ├── _endpoints.py          # URL construction: time-series, normals, releaseDate, gridCount
-│       ├── _fetch.py              # HTTP, throttle, backoff, rate-limit awareness, User-Agent, resumable
-│       ├── _cache.py              # content-addressed store, staleness via releaseDate (§5)
+│       ├── _fetch.py              # FTP grid transport (primary) + HTTP metadata/fallback; pace, backoff, identify, resumable
+│       ├── _store.py              # destination directory + manifest.json; staleness via releaseDate (§5)
 │       ├── _package.py            # unzip, parse .info.txt / .stn.csv, extract the COG
 │       ├── _normalize.py          # → DataArray: units, CRS, NaN, provenance attrs (§3)
-│       └── _subset.py             # local bbox + polygon clip, nearest-cell point extract (§F5)
+│       └── _subset.py             # bbox crop at fetch, polygon mask on read, nearest-cell point extraction (F5)
 ├── tests/                         # shipped in the sdist (packaging §5)
 │   ├── test_endpoints.py          # pure URL construction — no network
 │   ├── test_package.py            # unzip/parse against SYNTHETIC fixture grid packages (see below)
 │   ├── test_normalize.py          # contract: dims, units, NaN, provenance attrs
-│   ├── test_cache.py              # hit never hits network; staleness logic
+│   ├── test_store.py             # served-from-disk never hits network; staleness logic; manifest round-trip
 │   ├── test_subset.py
 │   └── test_day_boundary.py       # format check: output stamps prism_day_definition + keeps PRISM's date label (§2)
 ├── probes/                        # live probes against PRISM — NOT shipped, NOT run in CI (§9)
@@ -680,9 +829,11 @@ prism-climate/                     # repo: goldenrod-analytics/prism-climate  (p
 ```
 
 **Runtime dependencies**: `xarray`, `numpy`, `rioxarray`/`rasterio` (→ GDAL), `shapely` (polygon-clip
-geometries), an HTTP client (`requests` or `httpx`); `netCDF4` only if `?format=nc` is ever supported. **Constrain, don't pin** — floors with no
-ceiling (e.g. `numpy>=1.24`), an upper bound only where a break is known (packaging §5). Any runtime
-dep beyond this list must be flagged, not added silently (packaging §13).
+geometries), an HTTP client (`requests` or `httpx`) for the metadata services; FTP uses the
+standard-library `ftplib`, so it adds **no** dependency. `netCDF4` only if `?format=nc` is ever
+supported; `fsspec` only if remote read lands (deferred, §9). **Constrain, don't pin** — floors with
+no ceiling (e.g. `numpy>=1.24`), an upper bound only where a break is known (packaging §5). Any
+runtime dep beyond this list must be flagged, not added silently (packaging §13).
 
 **Test fixtures — a hard rule for this package (packaging §3).** **Default to synthetic fixture grid
 packages.** PRISM's terms require acknowledgment and their redistribution stance is not established,
@@ -708,7 +859,7 @@ obligations).
 **Versioning (packaging §11).** Stay on `0.x` deliberately (breaking changes allowed in minor
 releases until the API is stress-tested). **Numerical changes never ship as a patch** — any change
 that can alter output is a minor bump minimum with a dedicated `### Changed numerics` changelog entry
-and updated pinned regression values. **Cache and staleness semantics count as numerical semantics**:
+and updated pinned regression values. **Store and staleness semantics count as numerical semantics**:
 changing which grid vintage a user reads changes their numbers with nothing in their diff to show it.
 
 ---
@@ -724,8 +875,9 @@ changing which grid vintage a user reads changes their numbers with nothing in t
 3. Configure pending Trusted Publishers on PyPI **and** TestPyPI (keyed on the §10 constants).
 4. Scaffold the rest of the repo (§10). Wire the sdist round-trip (packaging §9) into CI from the
    start — a broken sdist discovered at release time is expensive.
-5. Build inside-out: `_endpoints` → `_fetch` + `_cache` → `_package` → `_normalize` → `_subset`,
-   with the releaseDate/gridCount version logic early (cheap, no big downloads).
+5. Build inside-out: `_endpoints` → `_fetch` + `_store` → `_package` → `_normalize` → `_subset`,
+   with the FTP grid transport and the HTTP releaseDate/gridCount version logic early (the metadata
+   calls are cheap, no big downloads).
 6. Add `test_day_boundary.py` against a hand-built fixture: a format check that a decoded grid stamps
    `prism_day_definition` (the established 12Z boundary, the verified-facts section, §2) and keeps
    PRISM's own date label — the library records the boundary, it does not compute one.
