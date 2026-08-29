@@ -12,8 +12,8 @@ job's execution status alone tells you the answer.
 
     python probe_ftp_standalone.py          # run locally, same result as probe_ftp.py's core checks
 
-In ACA it is fetched and run by the job command — see probes/probe_ftp_aca_runbook.md. ASCII-only
-output on purpose, so a minimal container locale can't trip on it.
+In ACA it is inlined into the job command (base64) and run — see probes/probe_ftp_aca_runbook.md.
+ASCII-only output on purpose, so a minimal container locale can't trip on it.
 """
 
 from __future__ import annotations
