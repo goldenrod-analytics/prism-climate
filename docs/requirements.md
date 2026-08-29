@@ -11,7 +11,7 @@
    the website.
 
 Two companion docs own things this document does **not** re-derive: `docs/context/packaging-handoff.md`
-(build backend, `pyproject.toml`, Trusted Publishing, CI, and generalized release policy — its concrete decisions appear in the packaging and build-sequence sections, §10–11) and `distribution-options.md` (in Goldenrod Google Drive).
+(build backend, `pyproject.toml`, Trusted Publishing, CI, and generalized release policy — its concrete decisions appear in the packaging and build-sequence sections, §10–11) and `distribution-options.md` (private).
 
 > **Note on this doc's job.** This is the **authoritative** statement of *what must be true* of the
 > library, grounded in the verified web-service facts. It carries the still-open DECISIONs forward
@@ -27,14 +27,14 @@ NACSE). It fetches, caches, and normalizes PRISM grids into a documented `xarray
 provenance sufficient to reproduce a result later, plus basic local spatial subsetting. It knows
 everything true about PRISM and nothing about any particular downstream science or use case.
 
-It is the **producer** half of a two-package system in development by Goldenrod Analytics. Its sibling `gddkit` (growing-degree-day
+It is the **producer** half of a two-package system. Its sibling `gddkit` (growing-degree-day
 math, source-agnostic) is the **consumer**. The packages never import each other; they are coupled
 only through the data contract in §3. **This package must never compute degree days.**
 
 **Why it exists / why publish it.** There is no maintained Python client for PRISM. The mature
 client is the rOpenSci R package `prism`, and as of late 2025 it had not been updated for the
 October 2025 format migration — it still expects the `.bil` files PRISM no longer serves by
-default. The gap is "nothing current in any language," which is the strategic case for publishing.
+default. The gap is "nothing current in any language," which is the case for publishing.
 
 **General-purpose, not single-consumer.** The library is written for any PRISM user, so it stays
 agnostic to *why* a grid, date range, or normal is fetched (the non-goals, §8). All downstream science stays
@@ -471,7 +471,8 @@ an opt-in async variant later; whether `element` accepts a list.
   bias-corrected against PRISM, so it is not an independent check.) Data-source question is settled:
   **all PRISM** — naming is safe as PRISM-specific.
 - **Traces, ensembles, detrending, analog-year selection, forecasting** — application-side.
-- **Any weevil/pest biology** — biofix, base temperature, stage thresholds are app/config.
+- **Any pest or crop biology** — biofix, base temperature, and stage thresholds belong to the
+  application, not this library.
 - **Zonal statistics / aggregation** — summarizing cells to a per-polygon value (a mean, a count) is
   the caller's job (aggregation order is a project-level decision that should stay visible in project
   code). Clipping/masking to a bbox **or polygon** *is* in scope (F5); *aggregating* over one is not.
@@ -573,10 +574,9 @@ BIL); the releaseDate path uses a single slash.
 2. **Claim the PyPI name + configure pending Trusted Publishers** on PyPI *and* TestPyPI, keyed on the
    four constants that must never change once the publisher is configured (packaging §2, §6): org
    `goldenrod-analytics`, repo `prism-climate`, workflow `publish.yml`, environment `pypi`.
-3. **Release timing** — the intellectual-property (IP) benefit comes from a public repo whose commit
-   dates predate the purchase order, separable from the PyPI upload; hold the substantive PyPI release
-   until after the current engagement (`distribution-options.md`). A real, minimal, tested `0.1.0`
-   claims the name early — **not** a placeholder squat.
+3. **Release timing** — governed by the release policy in `packaging-handoff.md` (and the private
+   `distribution-options.md`). The name is claimed with a real, minimal, tested `0.1.0`, **not** a
+   placeholder squat.
 4. **Normals version selection (new — from the design review, PR #2).** F8 fetches the *current*
    1991–2020 normals vintage. A user may want a *specific* older vintage (with the default staying the
    most recent), a warning when a newer vintage exists, and perhaps a helper that lists available
@@ -731,4 +731,4 @@ changing which grid vintage a user reads changes their numbers with nothing in t
    PRISM's own date label — the library records the boundary, it does not compute one.
 7. Ship a real, minimal, tested `0.1.0` (tag `v0.1.0`) to claim the name — **not** a placeholder
    squat; run the TestPyPI dry run before real PyPI. Defer the substantive release + announcement
-   until after the current engagement (the release-timing item, §9). Tim reviews plan and code.
+   per the release-timing policy (§9). Tim reviews plan and code.
