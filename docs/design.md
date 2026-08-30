@@ -39,8 +39,8 @@ takes.
    _store: is this date/element already on disk (per the manifest)?
 
  WRITE PATH — a miss; the only path that hits the network:
-   _fetch: FTP RETR (primary)  ◀── _endpoints builds the FTP path   [network layer]
-        └ HTTP /data/get (fallback for bytes); HTTP releaseDate / gridCount (metadata)
+   _fetch: FTP RETR (primary)  ◀── _endpoints builds the FTP path / mirror URL   [network layer]
+        └ HTTPS mirror GET (fallback for bytes); web service releaseDate / gridCount (metadata)
      → a whole-CONUS .zip grid package
    _package:   unzip → parse .info.txt / .stn.csv → COG             [pure transform]
    _normalize: COG → DataArray (CRS, NaN, units, provenance attrs)  [pure transform]
@@ -60,8 +60,8 @@ The two package halves meet only at the data contract (§3): this library produc
 
 | Module | Layer | Job |
 | --- | --- | --- |
-| `_endpoints` | pure | build every FTP path and HTTP URL |
-| `_fetch` | network | FTP grid transport, plus HTTP for metadata and as a fallback, under the fetch discipline |
+| `_endpoints` | pure | build every file path (FTP + mirror) and metadata URL |
+| `_fetch` | network | files: FTP primary + HTTPS-mirror fallback; metadata: web service; under the fetch discipline |
 | `_store` | network-adjacent | write grids to the destination directory; decide staleness without re-downloading |
 | `_package` | pure | unzip and parse a grid package |
 | `_normalize` | pure | package → `DataArray` with provenance |
@@ -75,24 +75,31 @@ The two package halves meet only at the data contract (§3): this library produc
 For each module: its job, its key signatures, what it returns, what it deliberately does not do, and
 how it is tested. Pure-logic modules first (easiest to pin), then the network ones.
 
-### `_endpoints.py` — FTP path and HTTP URL construction (pure)
+### `_endpoints.py` — file paths and metadata URLs (pure)
 
-Builds every FTP path and HTTP URL as string work, with no network. It is the one place that knows
-PRISM's path shapes: the FTP tree, the HTTP endpoints, the resolution-token quirk (the request path
-uses `4km`/`800m`; filenames use `25m`/`30s`), and the corrected FTP tree order.
+Builds every file path and metadata URL as string work, with no network. It is the one place that
+knows PRISM's path shapes: the file tree, the metadata web service, the resolution-token quirk (the
+request path uses `4km`/`800m`; filenames use `25m`/`30s`), and the corrected tree order.
 
 ```python
 def ftp_grid_path(element: str, date: str, res: str = "800m", region: str = "us",
-                  dataset: str = "an") -> str: ...        # primary grid transport (time series)
-def http_grid_url(element: str, date: str, res: str = "800m", region: str = "us") -> str: ...  # HTTP fallback for bytes
-def releasedate_url(element: str, date: str, res: str = "800m", region: str = "us",
-                    *, date2: str | None = None, as_json: bool = False) -> str: ...
-def gridcount_url(element: str, date: str, region: str = "us") -> str: ...  # no res segment
+                  dataset: str = "an") -> str: ...        # primary: the FTP tree path (time series)
+def mirror_grid_url(element: str, date: str, res: str = "800m", region: str = "us",
+                    dataset: str = "an") -> str: ...      # fallback: the same tree path on the HTTPS mirror
 def ftp_normals_path(element: str, period: str, timestep: str,
-                     res: str = "800m", region: str = "us") -> str: ...     # normals over FTP/HTTPS
+                     res: str = "800m", region: str = "us") -> str: ...   # normals, same tree
+def mirror_normals_url(element: str, period: str, timestep: str,
+                       res: str = "800m", region: str = "us") -> str: ...
+def releasedate_url(element: str, date: str, res: str = "800m", region: str = "us",
+                    *, date2: str | None = None, as_json: bool = False) -> str: ...   # web service (metadata)
+def gridcount_url(element: str, date: str, region: str = "us") -> str: ...  # web service; no res segment
 ```
 
-- **The FTP grid path uses the live tree order**, `time_series/<region>/<dataset>/<res>/<element>/<timestep>/<year>/prism_<element>_<region>_<resToken>_<date>.zip`
+- **The FTP path and the mirror URL are the same tree path under two prefixes** —
+  `ftp://prism.oregonstate.edu/…` and `https://data.prism.oregonstate.edu/…` — built from one internal
+  helper, so a fallback fetches the identical file. The metadata URLs are the separate web service
+  (`services.nacse.org`); the library never builds a `/data/get/` file URL.
+- **The tree path uses the live order**, `time_series/<region>/<dataset>/<res>/<element>/<timestep>/<year>/prism_<element>_<region>_<resToken>_<date>.zip`
   — the `dataset` segment (`an`/`lt`, defaulting to `an`) comes **before** resolution, correcting the
   FTP PDF, which has them the other way (the PRISM-facts section of requirements, §2). Building from
   the PDF order returns a `550 No such file or directory`, so this is pinned here and tested.
@@ -100,11 +107,12 @@ def ftp_normals_path(element: str, period: str, timestep: str,
   placeholder year (`20200501` / `202005` / `2020`) and `timestep` is `daily` or `monthly`.
 - **Validation belongs here:** an unrecognized element, region, or resolution raises rather than
   building a doomed path (the never-default rule). Date-range and timestep validity are checked too.
-- **Returns:** an FTP path string, or an HTTP URL string.
+- **Returns:** an FTP path, an HTTPS-mirror URL, or a metadata URL — all strings.
 - **Does not:** touch the network; know anything about the store or decoding.
-- **Tested:** pure string assertions — every documented FTP path and HTTP URL (including a check that
-  the FTP path puts `dataset` before `res`, matching the live tree, not the PDF), and the cases that
-  should raise an error (an unknown element, region, or resolution).
+- **Tested:** pure string assertions — every documented file path and metadata URL (including a check
+  that the tree path puts `dataset` before `res`, matching the live tree, not the PDF, and that the
+  FTP path and mirror URL resolve to the same file), and the cases that should raise an error (an
+  unknown element, region, or resolution).
 
 ### `_package.py` — unzip and parse (pure)
 
@@ -207,50 +215,50 @@ def extract_points(da: xr.DataArray, points: Sequence[PointInput], *,
   interpolation), flags a point off the grid, and accepts a point as `lon`/`lat` and as a shapely
   `Point`.
 
-### `_fetch.py` — FTP grid transport, HTTP metadata and fallback (network)
+### `_fetch.py` — file transport (FTP primary, HTTPS-mirror fallback) and metadata (network)
 
-The only module that makes network calls. FTP carries the grids; HTTP carries the metadata and is the
-fallback for bytes. Every rule in the fetch-discipline section (requirements §6) lives here.
+The only module that makes network calls. Files come over FTP, with the HTTPS mirror as the fallback;
+the web service is metadata-only. Every rule in the fetch-discipline section (requirements §6) lives
+here.
 
 ```python
 class FtpTransport:                         # one anonymous control connection, reused across a run
     def __enter__(self) -> "FtpTransport": ...
-    def retr(self, path: str) -> Fetched: ...          # one grid; opens a fresh passive data connection
+    def retr(self, path: str) -> Fetched: ...          # one file; opens a fresh passive data connection
     def __exit__(self, *exc) -> None: ...
 
-def fetch_metadata(url: str, *, timeout: float = 60.0) -> str: ...          # releaseDate / gridCount (HTTP)
-def fetch_grid_http(url: str, *, timeout: float = 120.0) -> Fetched: ...    # HTTP fallback for one grid
+def fetch_mirror(url: str, *, timeout: float = 120.0) -> Fetched: ...       # one file over the HTTPS mirror (fallback)
+def fetch_metadata(url: str, *, timeout: float = 60.0) -> str: ...          # releaseDate / gridCount (web service)
 ```
 
 - **FTP is the primary path.** `FtpTransport` opens one anonymous, passive-mode control connection to
   `prism.oregonstate.edu` (identified by a role address as the login password) and **reuses it across
   a run**; each `retr` opens a fresh passive data connection for one file. FTP has **no
-  bulk/directory download**, so a range is a loop of `retr` calls (F2), not a folder pull. Pace
-  politely and stay serial — FTP has no per-file cap, but PRISM blocks by IP, so this is good-citizen
-  behaviour, not a hard throttle.
-- **HTTP for metadata, and as a fallback for bytes.** `fetch_metadata` hits releaseDate/gridCount and
-  never downloads a grid. `fetch_grid_http` is used only when FTP is unavailable, and it carries the
-  full rate-limit discipline: pace ≥ 2 s; identify in the `User-Agent`.
-- **The rate-limit machinery lives on the HTTP fallback.** Detect a refusal by its payload, not its
-  status: an HTTP 200 whose `Content-Disposition` filename ends `_error_msg_<N>.txt` instead of `.zip`
-  raises a distinct, **non-retryable** `RateLimitRejection`. Back off (exponential) only on 5xx and
-  timeouts; **never** retry into a refusal; and remember a refused grid with its Pacific date (via the
-  store, below), short-circuiting it until the next Pacific midnight so an independent later request
-  does not re-offend. None of this applies to the FTP path, which is uncapped.
-- **Normals ride the same transports.** A normal is fetched by `retr` from the FTP normals path (or
-  its HTTPS mirror), the same way as a time-series grid; it is not subject to any per-file limit.
+  bulk/directory download**, so a range is a loop of `retr` calls (F2), not a folder pull.
+- **The HTTPS mirror is the fallback.** When an FTP connection can't be opened, `fetch_mirror` does a
+  plain GET of the same file from `data.prism.oregonstate.edu` (the mirror URL from `_endpoints`).
+  Same tree, same bytes, no per-file cap — so there is no rate-limit refusal to detect and no
+  `RateLimitRejection`; the library never touches the web service's file endpoint.
+- **Metadata stays on the web service.** `fetch_metadata` hits releaseDate/gridCount at
+  `services.nacse.org` and never downloads a file.
+- **Politeness, not a throttle.** Neither file path has a per-file cap, but PRISM blocks by IP, so
+  pace and stay serial on both; back off (exponential) on 5xx/timeouts (the mirror) and transient FTP
+  errors; never retry in a tight loop. Identify on every request — `User-Agent` on the HTTPS calls,
+  the role address as the FTP password.
+- **Normals ride the same paths.** A normal is fetched by `retr` (or `fetch_mirror` on fallback) from
+  the normals tree path, exactly like a time-series grid.
 - **Resumable range:** a range fetch is a loop over dates, and each date checks the store first — so
   after an interruption the dates already written are skipped and the loop resumes at the first
   missing date. The manifest is the progress marker; nothing separate records it.
-- **Returns:** a `Fetched` (the raw `.zip` bytes, the filename, and the status) for a grid;
+- **Returns:** a `Fetched` (the raw `.zip` bytes, the filename, and the status) for a file;
   `fetch_metadata` returns the response text.
 - **Does not:** decode, crop, decide staleness, or parallelize by default. (The write path —
   package → normalize → crop → store — is sequenced by the `__init__` orchestration, not by `_fetch`;
   see the flow figure in §1.)
-- **Tested:** the tests swap the real FTP and HTTP calls for stand-ins that return prepared responses,
-  so they run offline — checking that one `FtpTransport` serves many `retr`s, that an interrupted
-  range re-run fetches only the dates still missing, and (on the HTTP fallback) refusal detection,
-  backoff on 5xx, and the refusal short-circuit. Never against the live service.
+- **Tested:** the tests swap the real FTP and HTTPS calls for stand-ins that return prepared
+  responses, so they run offline — checking that one `FtpTransport` serves many `retr`s, that the
+  mirror fallback fetches the same file when FTP is unavailable, and that an interrupted range re-run
+  fetches only the dates still missing. Never against the live service.
 
 ### `_store.py` — the destination directory and its manifest (network-adjacent)
 
@@ -276,7 +284,6 @@ class Manifest:
     resolution: str
     geometry: dict                  # GeoJSON — the one extent this destination covers (F5)
     entries: dict[GridKey, ManifestEntry]
-    refusals: dict[GridKey, str]    # HTTP-fallback refusals → Pacific date; expire at midnight
 
 class Store:                        # a directory on disk; open() reads its manifest
     def has(self, key: GridKey) -> bool: ...
@@ -284,8 +291,6 @@ class Store:                        # a directory on disk; open() reads its mani
     def write(self, key: GridKey, pkg: GridPackage, *, content_sha256: str,
               release_date: str | None, grid_count: int | None,
               provisional_cutoff: str | None) -> None: ...
-    def record_refusal(self, key: GridKey, pacific_day: date) -> None: ...   # HTTP fallback only
-    def is_refused(self, key: GridKey, pacific_day: date) -> bool: ...
     def remove(self, *, dates=None, elements=None) -> list[GridKey]: ...
 ```
 
@@ -305,8 +310,6 @@ class Store:                        # a directory on disk; open() reads its mani
   release date settled) is not re-fetched. **Reading from the store touches no network**; a version
   check may.
 - **`is_provisional`** is derived from the manifest, so a user can ask which stored grids may still move.
-- **Refusal markers apply to the HTTP fallback only** (FTP is uncapped) and expire on their own at the
-  Pacific-day boundary.
 - **No session state.** `open(dest)` reads the manifest and returns a handle indistinguishable from
   the one a fetch returned (`__init__`, below), so a long-running process and a fresh one never
   disagree about what the destination holds.
@@ -314,8 +317,8 @@ class Store:                        # a directory on disk; open() reads its mani
   `Store.has` a bool.
 - **Tested:** a stored grid is served with no network call (the test asserts the network stand-in was
   never touched); the staleness check re-fetches only when a stubbed `releaseDate` has advanced; a
-  grid written then read comes back identical; and the manifest round-trips its geometry, release
-  dates, and refusals.
+  grid written then read comes back identical; and the manifest round-trips its geometry and release
+  dates.
 
 ### `__init__.py` — the public surface
 
@@ -454,7 +457,6 @@ PrismClimateError
     ├── DateOutOfRange        # daily < 1981, or monthly/annual < 1895
     ├── GridUnavailable       # no grid for the date, or absent after retries — the terminal case
     ├── UnknownElement / UnknownRegion / UnknownResolution
-    ├── RateLimitRejection    # HTTP 200 with an _error_msg filename; HTTP fallback only; non-retryable
     └── MalformedPackage      # missing .tif or ancillary files
 ```
 
@@ -462,22 +464,22 @@ PrismClimateError
 - `GridUnavailable` is the distinct **terminal "unavailable after retries"** error, so a caller can
   decide how to handle a gap — gap tolerance and imputation are the caller's concern, not the
   library's — and the library never returns an empty grid in its place.
-- **FTP failures map onto the same taxonomy.** A `550 No such file or directory` for a date PRISM has
-  not published is `GridUnavailable`; a dropped connection or timeout is a `TransientError`. So the
-  transport choice does not add error types — it only changes which one a given failure raises.
-- `RateLimitRejection` is detected by the payload, not the status, and is never retried. It can only
-  arise on the **HTTP grid fallback**; the FTP path is uncapped, so it never raises this.
+- **File-transport failures map onto the same taxonomy.** A `550 No such file or directory` (FTP) or a
+  `404` (the HTTPS mirror) for a date PRISM hasn't published is `GridUnavailable`; a dropped connection
+  or timeout is a `TransientError`. There is **no `RateLimitRejection`** — the library never downloads
+  from the rate-limited web-service file endpoint (§2), so that refusal cannot occur.
 
 ---
 
 ## 6. Testing strategy
 
 - **The split.** Pure-logic unit tests (`_endpoints`, `_package`, `_normalize`, `_subset`) need no
-  network. Network tests swap the real FTP and HTTP calls for offline stand-ins: store-behavior tests
+  network. Network tests swap the real FTP and HTTPS calls for offline stand-ins: store-behavior tests
   assert a served grid never hits the network and that staleness logic is correct against a stubbed
-  `releaseDate`; fetch tests check FTP connection reuse across many `retr`s, that a range resumes at
-  the first missing date, and the HTTP-fallback refusal handling. The day-boundary test is a format
-  check that a decoded grid stamps `prism_day_definition` and keeps PRISM's own date label.
+  `releaseDate`; fetch tests check FTP connection reuse across many `retr`s, that the mirror fallback
+  fetches the same file when FTP is unavailable, and that a range resumes at the first missing date.
+  The day-boundary test is a format check that a decoded grid stamps `prism_day_definition` and keeps
+  PRISM's own date label.
 - **The synthetic fixture builder.** A helper hand-builds a tiny but valid grid package — a small
   `.tif` plus a real `.info.txt`, `.stn.csv`, and `.xml`, zipped — so the transform layer is tested
   with no live service and no committed PRISM grid. It builds both the time-series and normals shapes.
