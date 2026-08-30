@@ -16,9 +16,10 @@ Two companion docs own things this document does **not** re-derive: `docs/contex
 (build backend, `pyproject.toml`, Trusted Publishing, CI, and generalized release policy — its concrete decisions appear in the packaging and build-sequence sections, §10–11) and `distribution-options.md` (private).
 
 > **Note on this doc's job.** This is the **authoritative** statement of *what must be true* of the
-> library, grounded in the verified web-service facts. It carries the still-open DECISIONs forward
-> without resolving them: on anything marked DECISION or TODO, **stop and ask** — don't pick a
-> default. The follow-up **design spec** (`docs/design.md`) will say *how*.
+> library, grounded in the verified web-service facts. Several early DECISIONs have since been
+> resolved through review (transport, cache format, output shape — see §9); the ones still marked
+> DECISION or TODO are **not** resolved here — **stop and ask** on those, don't pick a default. The
+> follow-up **design spec** (`docs/design.md`) says *how*.
 
 ---
 
@@ -706,7 +707,8 @@ BIL); the releaseDate path uses a single slash.
   **This reverses the earlier "download-and-cache only" boundary; the reversal and its reasoning are
   recorded in item 6 below and in CLAUDE.md.** Evidence: probes/findings.md §5.
 
-**Blocking TODOs (currently open):**
+**Blocking TODOs** (numbered for cross-reference — of these, only items 2 and 3 are still open; item 1
+is resolved, item 4 is deferred):
 1. **Cache format — RESOLVED (2026-08-29, follows from item 6).** With FTP landed and the *mandatory*
    cache dropped (§5), the store is the plainest thing that works: a directory of cropped grids plus a
    `manifest.json`. The heavier options once weighed — a SQLite index, an eviction policy, size limits
@@ -730,13 +732,13 @@ BIL); the releaseDate path uses a single slash.
 may still be needed is the `prior_versions/` check in item 4, if normals version selection is taken
 up.)*
 
-**Still needs sign-off** (item 5; item 6 below is now resolved):
-5. **Confirm the output shape** before either package's code depends on it (the data contract, §3).
-   Every output is a three-dimensional `(time, y, x)` array — time, north–south, east–west — and a
-   point series is `(time,)`. The library never returns a fourth dimension; assembling any higher-
-   dimensional stack (multiple years, an ensemble, a scenario axis) is the caller's job. This is the
-   shape `gddkit` will be written to expect, so a later change here is a breaking change to the
-   coupling between the packages.
+**Resolved by review (items 5 and 6):**
+5. **Output shape — RESOLVED (confirmed in review):** every output is a three-dimensional
+   `(time, y, x)` array — time, north–south, east–west — and a point series is `(time,)` (or
+   `(time, point)` for several points). The library never returns a fourth dimension; assembling any
+   higher-dimensional stack (multiple years, an ensemble, a scenario axis) is the caller's job. This
+   is the shape `gddkit` will be written to expect, so a later change here would be a breaking change
+   to the coupling between the packages — but the reviewer confirmed it, so the code is written to it.
 6. **FTP vs. HTTP for grid transport — RESOLVED (2026-08-29): FTP.** This was gated on one live check
    — that unencrypted passive-mode FTP egress is not firewalled from the restrictive cloud environment
    the library runs in. That probe passed (probes/findings.md §5): it connected, listed a full year,
@@ -870,9 +872,9 @@ changing which grid vintage a user reads changes their numbers with nothing in t
 
 ## 11. Suggested build sequence (after this doc is signed off)
 
-1. Resolve the remaining open item awaiting sign-off in the open-decisions list (§9) — the output-shape confirmation
-   (all probe work, normals included, is now done); confirm the four Trusted-Publishing constants
-   (the repo & packaging section, §10) before claiming.
+1. Confirm the four Trusted-Publishing constants (the repo & packaging section, §10) before claiming
+   the PyPI name (open-decisions list, §9 item 2). The transport, cache-format, and output-shape
+   decisions are already resolved (§9); all probe work, normals included, is done.
 2. Repo hygiene **first commit** (packaging §3): `LICENSE` (Apache-2.0), `.gitignore`, pre-commit
    hooks with secret scanning, `CHANGELOG.md` with the numerical-change policy at the top. Never
    commit client names, client data, or credentials.
