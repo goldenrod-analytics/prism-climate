@@ -1,12 +1,13 @@
 # prism-climate
 
 An **unofficial** Python client for [PRISM](https://prism.oregonstate.edu/) gridded climate
-data (Oregon State University / NACSE). It fetches, caches, and normalizes PRISM grids into
+data (Oregon State University / NACSE). It fetches, stores, and normalizes PRISM grids into
 documented [`xarray`](https://docs.xarray.dev/) objects — correct units, CRS, and enough
 provenance to reproduce a result later — and does basic local spatial subsetting.
 
 > **Not affiliated with or endorsed by Oregon State University or the PRISM Climate Group.**
-> This is an independent client that talks to PRISM's public web service. Your use of PRISM data
+> This is an independent client that fetches PRISM's files over anonymous FTP (with an HTTPS
+> mirror as fallback) and reads its version metadata from the public web service. Your use of PRISM data
 > through this package is subject to PRISM's own [terms of use](https://prism.oregonstate.edu/terms/),
 > including their citation requirement (see [Citing PRISM](#citing-prism) below).
 
@@ -26,13 +27,16 @@ pip install prism-climate
 ## What it does
 
 - Fetches PRISM daily / monthly / annual grids for `ppt`, `tmin`, `tmax`, `tmean`, `tdmean`,
-  `vpdmin`, `vpdmax` from the web service, one grid per request, politely (PRISM rate-limits
-  aggressive downloading).
+  `vpdmin`, `vpdmax` over anonymous FTP, one grid per file, politely — with a plain-HTTPS mirror
+  as an automatic fallback when FTP is unavailable.
+- Fetches the 30-year normals (1991–2020) from the same file tree, at daily or monthly timestep.
 - Decodes each grid into an `xarray.DataArray` with correct units, CRS, `NaN` for missing data,
   and provenance attributes (which PRISM version produced it).
 - Tracks whether a grid is provisional or stable, using PRISM's release-date and grid-count
-  services, so you can tell when a cached grid has been superseded.
-- Caches everything locally so a repeated request is served from disk, never re-downloaded.
+  services (the one thing it reads from the web service), so you can tell when a stored grid has
+  been superseded.
+- Writes grids to a destination directory you control, so a repeated request is served from disk,
+  not re-downloaded.
 - Crops to a bounding box or extracts a point time series, locally, after download.
 
 ## What it does *not* do
@@ -40,14 +44,15 @@ pip install prism-climate
 - **No degree-day or other agronomic math** — that is the sibling package `gddkit`.
 - **No other data sources** (gridMET, Daymet, HRRR, URMA, …). PRISM only.
 - **No forecasting, ensembles, or trend/analog modeling** — those belong in the application.
-- **No zonal statistics, reprojection beyond a usable CRS, plotting, or climatological normals.**
+- **No zonal statistics, reprojection beyond a usable CRS, or plotting.**
 
 ## The data contract (shared with `gddkit`)
 
 `prism-climate` produces and `gddkit` consumes. The two packages never import each other; this
 written contract is their only coupling, and it is reproduced identically in both READMEs.
 
-- **Type:** `xarray.DataArray`. Dims `(time, y, x)` for grids, `(time,)` for extracted points.
+- **Type:** `xarray.DataArray`. Dims `(time, y, x)` for grids; `(time,)` for a single extracted
+  point, `(time, point)` for several points at once.
 - **`units` attribute is required**, CF spelling (`degC` for temperature, `mm` for precipitation).
   `gddkit` raises on missing or mismatched units rather than guessing, so this side always sets it.
   PRISM serves °C and mm regardless of its map graphics; units are never inferred.
@@ -64,8 +69,9 @@ written contract is their only coupling, and it is reproduced identically in bot
   | `prism_resolution` | e.g. `"800m"` |
   | `prism_release_date` | when PRISM last reprocessed this grid |
   | `prism_grid_count` | PRISM update number, 1–8 |
-  | `prism_dataset_type` | `"AN"` or `"LT"` |
-  | `prism_day_definition` | `"24h ending 1200Z"` |
+  | `prism_provisional_cutoff` | the stable/provisional cutoff date when fetched (keeps the flag re-evaluable) |
+  | `prism_dataset_type` | the `PRISM_DATASET_TYPE` token, verbatim (e.g. `"an91/r2112"` — a compound identifier, not an `AN`/`LT` flag) |
+  | `prism_day_definition` | `"24h ending 1200Z on the labeled date"` |
   | `fetch_datetime` | UTC time this client retrieved it |
   | `content_sha256` | hash of the `.tif` as downloaded |
   | `prism_climate_version` | this package's version |

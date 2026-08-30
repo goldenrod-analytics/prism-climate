@@ -5,7 +5,7 @@ Guidance for Claude Code sessions working in this repository.
 ## What This Project Is
 
 `prism-climate` is an unofficial Python client library for PRISM gridded climate data
-(Oregon State University / NACSE). It fetches, caches, and normalizes PRISM grids into
+(Oregon State University / NACSE). It fetches, stores, and normalizes PRISM grids into
 documented `xarray` objects, with enough provenance to reproduce a result later. It is
 published to PyPI.
 
