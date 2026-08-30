@@ -273,7 +273,9 @@ same COG grid-package `.zip`, but reached and keyed differently from the time-se
 The entire interface between the two packages. Write it into **both** READMEs verbatim so it is
 authoritative in both places.
 
-- **Type:** `xarray.DataArray`. Dims `(time, y, x)` for grids; `(time,)` for extracted points.
+- **Type:** `xarray.DataArray`. Dims `(time, y, x)` for grids; `(time,)` for a single extracted point,
+  and `(time, point)` for several points pulled at once (the `point` dimension carries the requested
+  coordinates and the nearest-cell centres).
 - **`units` attr required**, CF (Climate and Forecast conventions) spelling (`degC`; `mm` for ppt). `gddkit` **raises** on missing or
   mismatched units — that only works if this side always sets it.
 - **Missing data as `NaN`** in the output — no sentinel value, no fill, no interpolation. (PRISM's
@@ -281,7 +283,8 @@ authoritative in both places.
   `.tif.aux.xml` NoDataValue — probes/findings.md §0. The library reads that value from the raster
   and converts it to `NaN`, rather than hardcoding the sentinel.)
 - **Coordinates carry CRS** (`rioxarray` conventions).
-- **Every output stays three-dimensional `(time, y, x)`** (or `(time,)` for a point). Any higher-dimensional assembly —
+- **A grid output is always three-dimensional `(time, y, x)`**; a point extraction reduces it to
+  `(time,)` for one point or `(time, point)` for several. Any higher-dimensional assembly —
   ensembles, multi-year scenario stacks, or any modeling dimension — is the caller's job; the
   library never adds a fourth dimension.
 
@@ -384,8 +387,9 @@ extent is an error, not a silently smaller answer; a geometry entirely outside C
 naming both bounds; partly outside → crop to the intersection and warn, since that usually means a
 CRS mistake rather than an intention.
 
-**F6 — Destination directory (user-managed).** Write fetched grids to a directory the user controls,
-with a `manifest.json` recording the release date, grid count, and the extent it covers. A repeated
+**F6 — Destination directory (user-managed).** Write each fetched grid — cropped to the destination's
+extent (F5, §5) — to a directory the user controls, with a `manifest.json` recording the release
+date, grid count, and the extent it covers. A repeated
 request is served from disk, not re-downloaded; replacing a stored grid takes an explicit request.
 The directory is what makes results reproducible; unlike the old mandatory cache it is a convenience,
 not a correctness requirement, because FTP lets a miss be re-fetched freely (§5). No eviction, no size
@@ -454,9 +458,10 @@ index — for a user who wants CONUS grids it is simply where the output goes.
   handle indistinguishable from the one a fetch returned — so a long-running process and a fresh one
   never disagree about what the directory holds.
 
-**Store format — resolved: a directory of grid zips plus a `manifest.json`.** The FTP swap settles
-what was an open call: with no mandatory cache, the store is the plainest thing that works — the zips
-as downloaded, and one JSON sidecar for the metadata the filenames don't carry. The heavier options
+**Store format — resolved: a directory of cropped grids plus a `manifest.json`.** The FTP swap settles
+what was an open call: with no mandatory cache, the store is the plainest thing that works — each grid
+cropped to the destination extent (its `.tif` and ancillary files, not the full-CONUS zip, which is
+discarded after cropping), and one JSON sidecar for the metadata the filenames don't carry. The heavier options
 once on the table (a SQLite index, an eviction policy, size limits) are **deferred, not chosen**
 (§9): they are grid *management*, worth adding only if a user's directory outgrows what a plain
 folder handles. The README says plainly that the directory grows without bound and the user manages
@@ -705,7 +710,7 @@ BIL); the releaseDate path uses a single slash.
 
 **Blocking TODOs (currently open):**
 1. **Cache format — RESOLVED (2026-08-29, follows from item 6).** With FTP landed and the *mandatory*
-   cache dropped (§5), the store is the plainest thing that works: a directory of grid zips plus a
+   cache dropped (§5), the store is the plainest thing that works: a directory of cropped grids plus a
    `manifest.json`. The heavier options once weighed — a SQLite index, an eviction policy, size limits
    — are **deferred, not chosen** (they are grid *management*, added only if a directory outgrows a
    plain folder). No longer open.
