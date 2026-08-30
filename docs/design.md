@@ -1,21 +1,18 @@
 # prism-climate — Design
 
-**Status:** Draft for review. Signatures are provisional and marked where a pending decision would
-move them.
+**Status:** Draft for review. Signatures are provisional (the design spec finalizes them); the
+transport, cache-format, and output-shape decisions are resolved (§7).
 
 **What this document is.** `requirements.md` says *what* the library must do and why. This says
 *how* the code is organized and works — module boundaries, function signatures, internals, and the
 testing approach. Where the two disagree, that is a bug to fix, not a difference to live with.
 
-**One input still pending sign-off** (carried as a flag, not a blocker):
-- the output shape `(time, y, x)` — the normalize step and the public API are both written to it. The
-  design review confirmed it stands, so the code assumes it with low rework risk.
-
-**Now settled — folded in below.** The grid transport is **FTP** and the store is a user-managed
-**destination directory**, not a mandatory cache. The FTP egress probe passed on 2026-08-29 (the
-open-decisions list in requirements, §9 item 6; probes/findings.md §5), which resolved both the
-transport question and what had been the open cache-format question (the answer: a directory of grid
-zips plus a `manifest.json`). This design is written to that.
+**Everything here is now settled.** The output shape `(time, y, x)` was confirmed in review — the
+normalize step and the public API are both written to it. The grid transport is **FTP** and the store
+is a user-managed **destination directory**, not a mandatory cache: the FTP egress probe passed on
+2026-08-29 (the open-decisions list in requirements, §9 item 6; probes/findings.md §5), which resolved
+both the transport question and what had been the open cache-format question (the answer: a directory
+of cropped grids plus a `manifest.json`). This design is written to those.
 
 Everything else is pinned by the requirements and the probe findings, so the rest of the design is
 written now.
@@ -166,7 +163,7 @@ def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset: ...       # several
   `prism_climate_version` (the §3 table is the authoritative list of each and where it comes from). Normals get the `prism_normals_period` /
   `prism_normals_version` variant, with the period read from the FGDC `.xml` rather than a `.info.txt`
   field.
-- **Output shape `(time, y, x)` — pending sign-off.** A single grid is `time`-length 1; `stack_time`
+- **Output shape `(time, y, x)` — confirmed in review.** A single grid is `time`-length 1; `stack_time`
   concatenates a range along `time`; `to_dataset` combines variables, putting shared attributes on
   the `Dataset` and per-variable attributes (units, element, release date, grid count, dataset type,
   hash) on each member (§3, §7).
@@ -531,9 +528,10 @@ PrismClimateError
   default destination root; the surface is sync-only for 0.1, since the serial, paced fetch discipline
   discourages parallelism anyway.
 
-**Still open:**
-- **Output shape.** The design review confirmed `(time, y, x)`, so the code is written to it;
-  the formal sign-off is tracked as requirements §9 item 5.
+**Resolved by review:**
+- **Output shape.** Confirmed `(time, y, x)` (requirements §9 item 5), so the code is written to it.
+
+**Decided, built later (not an open question — an approach to implement):**
 - **Pinned regression values.** *Approach:* pin a few decoded values from a fixture grid as expected
   outputs, so any change that alters numbers fails a test and forces a deliberate `### Changed
   numerics` changelog entry (the versioning policy). The pins are updated only when a change is
