@@ -50,25 +50,28 @@ These pin down the requirements; they are not design choices. Verified against t
 (26 Mar 2025), the FTP PDF (26 Mar 2025), the live `services.nacse.org` examples, and the live FTP
 tree at `prism.oregonstate.edu`.
 
-**Two transports, two jobs.** PRISM serves the same grids two ways, and the library uses each for
-what it is good at:
-- **FTP is the primary grid transport.** Grids are plain files on an anonymous FTP server, with no
-  documented per-file rate limit — so bulk and repeat fetching carry none of the web service's
-  twice-per-day risk. This is where the bytes come from.
-- **The HTTP web service carries the metadata, and is the fallback for bytes.** Two query services,
-  `releaseDate` and `gridCount`, answer "what version is this date at?" — and a directory tree cannot
-  express a query, so those stay on HTTP. The same service can also hand back a grid, but under a
-  hard rate limit (below), so the library asks it for a grid only when FTP is unavailable.
+**Files and metadata — two jobs, three endpoints.** The library keeps two concerns apart:
+- **Files come from PRISM's directory tree**, served two ways with byte-identical contents: anonymous
+  **FTP** at `prism.oregonstate.edu` (the primary transport) and plain **HTTPS** at
+  `data.prism.oregonstate.edu` (a mirror of the same tree, the fallback). Every grid file — the
+  time-series grids *and* the 30-year normals — lives here. **Neither protocol has a documented
+  per-file rate limit.**
+- **Metadata comes from the web service** at `services.nacse.org`: the two version queries
+  `releaseDate` and `gridCount`, which a directory tree cannot express (below, and §4). This is the
+  *only* thing the library asks the web service for — **it never fetches a file there.**
 
-This split decides the rest of the architecture: it is why the store is a convenience rather than a
-mandatory cache (the destination-directory section, §5), and why the fetch discipline narrows to the
-HTTP calls (§6). It was gated on one live check — that a passive-mode FTP connection opens from a
-restrictive cloud environment whose egress a firewall might block — now confirmed (2026-08-29,
-probes/findings.md §5).
+The two file protocols carry the identical tree, so the choice between them is about reachability,
+not content. FTP reuses one control connection across a whole backfill, which is efficient — but its
+passive-mode data connection is the kind of thing a cloud egress firewall blocks, so it was gated on
+a live check that it opens from a restrictive cloud environment, now confirmed (2026-08-29,
+probes/findings.md §5). Plain HTTPS on port 443 is blocked far less often, so the mirror is the
+natural fallback when an FTP connection can't be opened. Because neither file path is rate-limited,
+the store is a convenience rather than a mandatory cache (the destination-directory section, §5): a
+miss costs latency, not a lost day.
 
-**FTP grid access (the primary transport).** Anonymous FTP at `prism.oregonstate.edu`, mirrored over
-HTTPS at `data.prism.oregonstate.edu`; no credentials, and the same COG grid-package `.zip` as the
-web service — byte-for-byte identical (verified, probes/findings.md §5). The path:
+**FTP file access (the primary transport).** Anonymous FTP at `prism.oregonstate.edu`; no
+credentials, delivering the COG grid-package `.zip` (verified byte-for-byte against the web service's
+copy, probes/findings.md §5). The path:
 ```
 ftp://prism.oregonstate.edu/time_series/<region>/<an|lt>/<res>/<element>/<timestep>/<year>/
     prism_<element>_<region>_<resToken>_<date>.zip
@@ -87,35 +90,42 @@ ftp://prism.oregonstate.edu/time_series/<region>/<an|lt>/<res>/<element>/<timest
   the web service. `<timestep>` is `daily` or `monthly`; the annual grid is the bare-year file inside
   `monthly/`.
 - **No bulk or directory download.** FTP has no "fetch a whole folder" operation — a client pulling a
-  directory issues one `RETR` per file. So a date range costs one transfer per date either way; the
-  only efficiency over the web service is reusing one control connection across many `RETR` calls,
-  which held across 200 sequential fetches from a workstation and a shorter run from a cloud
-  environment (probes/findings.md §5). This is why fetching stays a per-file loop (F2), not a bulk
-  pull.
+  directory issues one `RETR` per file. So a date range costs one transfer per date; the only edge
+  over the HTTPS mirror is reusing one control connection across many `RETR` calls, which held across
+  200 sequential fetches from a workstation and a shorter run from a cloud environment
+  (probes/findings.md §5). This is why fetching stays a per-file loop (F2), not a bulk pull.
 - **No metadata over FTP.** The tree holds files, not answers: nothing in it says which version or
-  release date a date sits at. So version awareness and staleness stay on the HTTP metadata services
-  (below, and §4), whichever transport delivered the grid.
+  release date a date sits at. So version awareness and staleness stay on the metadata web service
+  (below, and §4), whichever file path delivered the grid.
 
-**HTTP data endpoint (metadata, and a fallback for grids)** — one grid per request:
-```
-https://services.nacse.org/prism/data/get/<region>/<res>/<element>/<date>[?format=nc|asc|bil]
-```
-- `<element>`: `ppt`, `tmin`, `tmax`, `tmean`, `tdmean`, `vpdmin`, `vpdmax`.
+**HTTPS mirror (the fallback for files).** `data.prism.oregonstate.edu` serves the identical tree over
+plain HTTPS — same paths, same filenames, same bytes — so a fetch is a plain GET of
+`https://data.prism.oregonstate.edu/time_series/…/prism_<element>_<region>_<resToken>_<date>.zip`. The
+library uses it when an FTP connection can't be opened. It has no per-file rate limit either, and the
+filename is the path there too, so no header parsing is needed. **This mirror is not
+`services.nacse.org`** — it is a different host: the file tree over HTTPS, not the metadata service.
+
+**What PRISM serves (valid values, on either file path):**
+- `<element>`: `ppt`, `tmin`, `tmax`, `tmean`, `tdmean`, `vpdmin`, `vpdmax` — plus the four solar
+  variables, which exist only as normals (the normals block below).
 - `<region>`: `us`, `hi`, `ak`, `pr` — **only `us` (CONUS) is implemented** today.
 - `<res>`: `4km`, `800m`, `400m` — **`400m` not yet implemented**.
 - `<date>`: `YYYYMMDD` daily (1981-01-01 → present), `YYYYMM` monthly (1895-01 →), `YYYY` annual
   (1895 →). **Daily starts 1981**; monthly/annual reach back to 1895.
-- **Default delivery is a COG (Cloud-Optimized GeoTIFF) grid package `.zip`.** `?format=` can
-  substitute `nc` (netCDF), `asc` (ASCII grid), `bil` (BIL). We want the default COG package.
-- `/lt` suffix requests the long-term (LT) 800m monthly dataset instead of the default all-networks
-  (AN) dataset. **We want AN** — do not append `/lt`.
+- `<an|lt>`: **we want `an`** (the modeled all-networks dataset), never `lt` (the long-term 800m
+  monthly set). Delivery is the default COG grid-package `.zip` (PRISM also offers `nc`/`asc`/`bil`;
+  we take the COG).
 
-**Response shape.** Either transport returns a **zip archive, not a raster**. Over FTP the filename
-*is* the path — no header to parse. Over the HTTP endpoint the filename comes back in the
-**`Content-Disposition` header**, not the URL, so an HTTP grid fetch must read the header rather than
-derive a name from the request. Naming scheme (identical on both): `prism_<variable>_<region>_<resolution>_<time_period>.zip`,
-where resolution in the *filename* appears as `15s`/`30s`/`25m` (= 400m/800m/4km) — **different
-tokens** from the `4km`/`800m` used in the request path.
+**The web service — metadata only.** `services.nacse.org` answers `releaseDate` and `gridCount`
+(detailed under "Version signal," below). It also has a `/data/get/` endpoint that hands back a grid,
+but that endpoint carries a hard twice-per-day per-file rate limit and an IP-block risk ("Rate limit,"
+below) — which is exactly why the library takes files from the FTP/HTTPS tree instead, and never
+downloads a grid here.
+
+**Response shape.** A file arrives as a **zip archive, not a raster**, on both the FTP and the HTTPS
+path — and on both, **the filename is the path**, so there is nothing to parse. Naming scheme:
+`prism_<variable>_<region>_<resolution>_<time_period>.zip`, where resolution in the *filename* appears
+as `15s`/`30s`/`25m` (= 400m/800m/4km) — **different tokens** from the `4km`/`800m` used in the path.
 
 **Grid-package contents** (inside the `.zip`) — **do not discard the ancillary files**; `.info.txt`
 and `.stn.csv` are the strongest evidence of which model run produced a grid:
@@ -183,25 +193,23 @@ Two cautions the schedule prose alone would miss, both confirmed live:
   agrees with the service on current-code (16.2) grids but drifts on older vintages, so it is not a
   substitute (see the Grid Count bullet above).
 
-**Rate limits on the HTTP grid endpoint (the reason FTP is primary).** Download activity on the web
-service is continuously monitored. **If a file is downloaded twice in one Pacific-time calendar day,
-no further downloads of that file are allowed until the count resets at the next Pacific midnight.**
-(Verified 2026-08-27, probes/findings.md §2 — the refusal message reads "more than twice in one day
-(Pacific local time)"; this is a Pacific *calendar day*, not a rolling 24-hour window.) Repeated
-excessive activity may cause **IP address blocking**. This cap is exactly why grids come over FTP,
-where no such limit is documented (above). It still governs the two HTTP paths that remain — the
-metadata services and the grid fallback — so PRISM's own **2 s** sleep between requests is kept as a
-floor there. What changes is that a cache miss is no longer a lost day: over FTP the same grid can be
-re-fetched freely, so caching becomes a **convenience, not a correctness requirement** (§5).
+**Rate limit on the web service's file endpoint (why the library never fetches files there).**
+Download activity on the web service is continuously monitored. **If a file is downloaded twice in one
+Pacific-time calendar day, no further downloads of that file are allowed until the count resets at the
+next Pacific midnight.** (Verified 2026-08-27, probes/findings.md §2 — the refusal message reads "more
+than twice in one day (Pacific local time)"; a Pacific *calendar day*, not a rolling 24-hour window.)
+Repeated excessive activity may cause **IP address blocking**. This cap applies to file downloads from
+the web service's `/data/get/` endpoint — which is exactly why the library takes files from the
+FTP/HTTPS tree instead, where no such limit is documented. The `releaseDate`/`gridCount` calls the
+library *does* make are small queries, not file downloads, so the cap does not touch them. Because a
+cache miss can be re-fetched freely on either file path, the store is a **convenience, not a
+correctness requirement** (§5). (PRISM blocks by IP regardless, so the library still paces and
+identifies itself on every request — §6.)
 
-**How a refusal looks on the wire, on the HTTP fallback (verified 2026-08-27, probes/findings.md §2).**
-When the library does fall back to the HTTP grid endpoint, a rate-limit refusal comes back as **HTTP
-200** with `Content-Type: application/octet-stream` — a success status and a real content type. The tell is the `Content-Disposition` filename, which is
-`<gridname>_error_msg_<N>.txt` (a `.txt`) instead of the `.zip` a grid returns, and the body is a
-short plain-text warning. **So a 200 is not proof of a grid — the client must check that the payload
-is actually a zip before accepting it,** and must raise a distinct, non-retryable error on a refusal
-(§6). Still open: whether a *failed* attempt itself counts toward the two-per-day cap (see the
-open-decisions list, §9) — do not test this deliberately, since repeated offenses risk a block.
+(The web service's rate-limit refusal — an HTTP 200 whose `Content-Disposition` filename ends
+`_error_msg_<N>.txt` instead of `.zip` — is documented in probes/findings.md §2. The library never
+downloads files from the web service, so it never has to detect it; recorded here only so the fact
+isn't lost.)
 
 **Units — per variable.** PRISM's map graphics show °F and inches, but the served data are metric.
 Units are a **known fact of the element**, not something to read off a graphic or guess from values;
@@ -232,14 +240,14 @@ must be attributed with this in mind.
 **30-year normals** (current period 1991–2020) are a **supported product** (F8), delivered as the
 same COG grid-package `.zip`, but reached and keyed differently from the time-series data (verified
 2026-08-27, probes/findings.md §3):
-- **Not on the web service — FTP/HTTPS only.** Normals are **not** available through the `/data/get/`
-  web service. (The retired v1 service had a `/data/public/normals/` path; the Oct 2025 migration
-  removed it, and the current web-service doc says outright that normals are FTP/website only.) They
-  come from PRISM's anonymous FTP at `prism.oregonstate.edu`, mirrored over HTTPS at
-  `data.prism.oregonstate.edu` — a static file server, so a plain HTTPS GET works with no FTP client.
-  Path: `…/normals/<region>/<res>/<variable>/<timestep>/prism_<var>_<region>_<resToken>_<period>_avg_30y.zip`.
-  This mirror has **no twice-per-day rate limit** (that limit belongs to the web service), but the
-  fetch discipline still applies — pace, identify, serial (§6).
+- **Not on the web service — the file tree only.** Normals are **not** available through the
+  `/data/get/` web service. (The retired v1 service had a `/data/public/normals/` path; the Oct 2025
+  migration removed it, and the current web-service doc says outright that normals are FTP/website
+  only.) They live in the same file tree as the time-series grids and are reached the same way — **FTP
+  at `prism.oregonstate.edu` primary, the HTTPS mirror at `data.prism.oregonstate.edu` fallback** —
+  under `/normals/<region>/<res>/<variable>/<timestep>/prism_<var>_<region>_<resToken>_<period>_avg_30y.zip`.
+  Like the rest of the tree, **neither path is rate-limited**, but the fetch discipline still applies —
+  pace, identify, serial (§6).
 - **A larger variable set** — the seven standard variables **plus four solar variables**
   (`soltotal`, `solslope`, `solclear`, `soltrans`) that exist *only* as normals, for region `us`, and
   **only at 800m** (the solar variables are not offered at 4km).
@@ -333,8 +341,8 @@ tmin/tmax it's given. So PRISM's 12Z day definition — now established (the ver
 ## 4. Functional requirements
 
 **F1 — Fetch one grid.** Given element, resolution, date, region → retrieve the COG grid package for
-one day/month/year over FTP (§2); the filename is the path. On the HTTP fallback, read the filename
-from the `Content-Disposition` header instead.
+one day/month/year from the file tree (§2) — FTP primary, the HTTPS mirror as fallback. On both, the
+filename is the path, so there is no header to parse.
 
 **F2 — Fetch a date range or a date list.** Given an element and either a contiguous date range or
 an explicit list of dates → retrieve every grid in it, sequentially and politely paced (the
@@ -443,8 +451,8 @@ index — for a user who wants CONUS grids it is simply where the output goes.
   rate limit made re-fetching a different crop impossible; FTP removes that reason.)
 - **A `manifest.json` records what the filenames cannot** — keyed on
   `(element, region, resolution, date, dataset_type)`: the content hash, the release date, the grid
-  count, the geometry this directory covers (the fetch extent, F5 and §7), and any grid that was
-  requested but refused. It is a small metadata file beside the grids, not a database.
+  count, and the geometry this directory covers (the fetch extent, F5 and §7). It is a small metadata
+  file beside the grids, not a database.
 - **Don't re-download what you already have.** A date already present is served from disk, not
   re-fetched; replacing a stored grid takes an explicit request. This is also how a range fetch
   resumes after an interruption — the directory *is* the progress marker (F2).
@@ -471,39 +479,32 @@ it.
 
 ## 6. Non-functional requirements, fetch discipline & guardrails
 
-From PRISM's access constraints. The discipline now differs by transport: the hard rate-limit
-machinery attaches to the HTTP calls, while FTP asks mainly for good-citizen behaviour.
+From PRISM's access constraints. Both file paths — FTP and the HTTPS mirror — are uncapped, so the
+old rate-limit machinery is gone; what remains is being a good citizen and failing loudly.
 
 - **Download whole grids — no partial or remote reads.** No byte-range, no `/vsicurl`, no `/vsizip`,
   no streaming a partial COG. A grid is a zipped file fetched whole (§5) — a finding about the file's
   shape, not a preference; if it looks possible, re-read §5.
-- **FTP is the primary grid transport; the HTTP endpoint is the fallback.** Grids come over anonymous
-  FTP (§2), reusing one control connection across a run rather than opening one per file. The library
-  drops to the HTTP grid endpoint only when FTP is unavailable, and that fallback is subject to
-  everything below.
-- **Pace, and don't hammer.** PRISM's own sample script sleeps **2 s** between requests; keep that as
-  the floor for the HTTP calls (metadata and any grid fallback), configurable up, never down. FTP has
-  no documented per-file cap, but PRISM blocks by **IP address**, so stay polite there too — serial, a
-  modest pace, one reused connection — rather than opening many transfers at once.
-- **Retry** with exponential backoff on **5xx and timeouts** only, and **never into a rate-limit
-  rejection** — retrying a refusal is what escalates to an IP block. *(On the HTTP fallback a
-  rejection arrives as HTTP 200 with an `_error_msg_<N>.txt` filename, not a 4xx — detect it by the
-  payload, not the status; §2.)* Do not retry into an FTP failure either.
-- **Remember an HTTP refusal; don't re-request it.** This applies to the HTTP grid fallback — the
-  only path with a per-file cap. When PRISM refuses a grid there, record the refusal (with its
-  Pacific date) and do not request that same grid again until the limit resets at the next Pacific
-  midnight — re-requesting a refused grid is itself an offense that pushes toward an IP block. "Never
-  retry" is not enough on its own: a later, *independent* request for the same grid (from a loop, a
-  retry wrapper, or another pipeline stage) must be short-circuited too. The record expires on its own
-  at the Pacific-day boundary. Under FTP-first this rarely fires, but it still guards the fallback.
+- **FTP is the primary file transport; the HTTPS mirror is the fallback.** Files come over anonymous
+  FTP (§2), reusing one control connection across a run rather than opening one per file; when an FTP
+  connection can't be opened, the library falls back to a plain HTTPS GET from the mirror
+  (`data.prism.oregonstate.edu`). Both serve the same tree, and neither is rate-limited.
+- **Pace, and don't hammer.** Neither file path has a documented per-file cap, but PRISM blocks by
+  **IP address**, so stay polite on both — serial, a modest pace, one reused FTP connection — rather
+  than opening many transfers at once. PRISM's own sample script sleeps **2 s** between requests; keep
+  that as a sane floor, configurable up.
+- **Retry** with exponential backoff on **5xx and timeouts** (on the mirror) and transient FTP errors
+  only; never retry in a tight loop. There is no rate-limit refusal to detect any more — the library
+  never touches the web service's file endpoint (§2).
 - **Serial by default.** Any parallelism must be opt-in, capped, and documented loudly — a PRISM
   block lands on the whole IP address that made the requests, cutting off PRISM for everything behind
   that address (a shared cloud egress address included), not just the offending call.
 - **Resumable bulk fetches** (F2): a multi-year backfill survives interruption without restarting —
   the destination directory records what has already landed, so a re-run skips it and continues from
   the first missing date (§5).
-- **Identify the client.** Set a descriptive `User-Agent` on the HTTP calls, and use an identifying
-  role address as the anonymous-FTP password. Being identifiable is an asset.
+- **Identify the client.** Set a descriptive `User-Agent` on the HTTPS requests (the mirror and the
+  metadata calls), and use an identifying role address as the anonymous-FTP password. Being
+  identifiable is an asset.
 - **Reproducibility:** identical inputs + identical PRISM version ⇒ identical output; provenance
   attrs record which version, so a changed answer is always explainable.
 - **Never infer units, day boundaries, or CRS — read them, or raise.**
@@ -523,10 +524,6 @@ if it were real. Specific cases:
   "400m is not yet served by PRISM for region us" — rather than a bare unrecognized-resolution
   message, so the error tells the user *why* (a more useful answer than a stub that cannot be tested
   against the live service).
-- **Rate-limit rejection** → raise a distinct, non-retryable error, so a caller can tell it apart
-  from a transient 5xx and not retry into a block (§6 retry discipline). Detect it by the payload,
-  not the status: it is an HTTP 200 whose `Content-Disposition` filename ends `_error_msg_<N>.txt`
-  rather than `.zip` (§2).
 - **Malformed grid package** — the archive is missing its `.tif` or its ancillary files → raise
   rather than returning a partial result.
 
@@ -659,13 +656,13 @@ BIL); the releaseDate path uses a single slash.
   that a decoded grid carries the `prism_day_definition` string and keeps PRISM's own date label
   (the library records the boundary, it does not compute one). Build sequence, §11. Evidence:
   probes/findings.md §1.
-- **The rate-limit rejection on the wire** — a refusal is **HTTP 200** with a
-  `<gridname>_error_msg_<N>.txt` filename (not a `.zip`), and the cap is **two downloads per
-  Pacific-time calendar day**. Folded into "Rate limits" and "How a refusal looks on the wire" (the
-  verified-facts section, §2) and the fetch-discipline rules (§6). One sub-question stays open —
-  whether a *failed* attempt also counts toward the cap — but it **must not be tested deliberately**
-  (repeated offenses risk an IP block); answer it only as a safe side effect of other work. Evidence:
-  probes/findings.md §2.
+- **The rate-limit rejection on the wire** — a refusal from the web service's file endpoint is **HTTP
+  200** with a `<gridname>_error_msg_<N>.txt` filename (not a `.zip`), and the cap is **two downloads
+  per Pacific-time calendar day**. This is exactly why the library never fetches files from the web
+  service — it uses the uncapped FTP/HTTPS file tree instead — so it never has to detect the refusal.
+  The finding is now context (folded into the rate-limit note, §2), not active behaviour, and the old
+  open sub-question (whether a *failed* attempt also counts) is moot for the same reason. It **must
+  not be tested deliberately** regardless. Evidence: probes/findings.md §2.
 - **The version counters** — the **gridCount service** is the authoritative update number (1–8; it
   read 8 for every stable grid sampled across 2024–2025), and the package's
   `PRISM_DATASET_RELEASE_NUMBER` is a *different*, sometimes-absent counter that must not be used for
@@ -702,11 +699,12 @@ BIL); the releaseDate path uses a single slash.
   year, and moved 270 MB, so egress does not block it. FTP delivers the byte-identical grid package
   as the web service and reuses one control connection across many `RETR`s; the live tree serves
   `time_series/<region>/<an|lt>/<res>/…` (dataset *before* resolution, correcting the PDF). So grids
-  now come over FTP and the metadata services (`releaseDate`, `gridCount`) stay on HTTP. Folded into
-  §2 (FTP as a data source), §5 (destination directory replaces the mandatory cache), §6 (fetch
-  discipline narrows to the HTTP calls), and F1/F2/F5/F6/§7. **This reverses the earlier
-  "download-and-cache only" boundary; the reversal and its reasoning are recorded in item 6 below and
-  in CLAUDE.md.** Evidence: probes/findings.md §5.
+  now come over FTP, with the HTTPS mirror (`data.prism.oregonstate.edu`) as the fallback for files,
+  and the metadata services (`releaseDate`, `gridCount`) staying on the web service. Folded into
+  §2 (the file tree as the data source), §5 (destination directory replaces the mandatory cache), §6
+  (fetch discipline sheds the rate-limit machinery — both file paths are uncapped), and F1/F2/F5/F6/§7.
+  **This reverses the earlier "download-and-cache only" boundary; the reversal and its reasoning are
+  recorded in item 6 below and in CLAUDE.md.** Evidence: probes/findings.md §5.
 
 **Blocking TODOs (currently open):**
 1. **Cache format — RESOLVED (2026-08-29, follows from item 6).** With FTP landed and the *mandatory*
@@ -743,13 +741,14 @@ up.)*
    — that unencrypted passive-mode FTP egress is not firewalled from the restrictive cloud environment
    the library runs in. That probe passed (probes/findings.md §5): it connected, listed a full year,
    and moved 270 MB, on top of the earlier workstation run that confirmed a byte-identical package and
-   200 sequential `RETR`s on one connection. So **grids now come over FTP, and only the metadata
-   services (`releaseDate`, `gridCount`) stay on HTTP.** The rewrite this drove: §2 adds FTP as the
-   grid source (with the corrected `dataset`-before-`resolution` tree order); §5 replaces the
-   mandatory cache with a user-managed destination directory (the rate limit stops being the
-   architectural constraint); §6 narrows the pacing and refusal memory to the HTTP calls; and the
-   functional requirements for fetching, subsetting, and the store (F1, F2, F5, F6) and the
-   illustrative API sketch (§7) follow.
+   200 sequential `RETR`s on one connection. So **files (grids and normals) now come from the FTP/HTTPS
+   file tree — FTP primary, the HTTPS mirror fallback — and the web service (`releaseDate`,
+   `gridCount`) is metadata-only.** The rewrite this drove: §2 makes the file tree the data source
+   (with the corrected `dataset`-before-`resolution` tree order); §5 replaces the mandatory cache with
+   a user-managed destination directory (the rate limit stops being the architectural constraint); §6
+   sheds the rate-limit and refusal machinery, since neither file path is capped; and the functional
+   requirements for fetching, subsetting, and the store (F1, F2, F5, F6) and the illustrative API
+   sketch (§7) follow.
 
    **Reversal recorded.** This overturns the earlier "**download-and-cache only**" boundary, which was
    written entirely on the HTTP web service's twice-per-Pacific-day rate limit. *Why it reverses:* that
@@ -806,7 +805,7 @@ prism-climate/                     # repo: goldenrod-analytics/prism-climate  (p
 │   └── prism_climate/             # import name (underscore); distribution name "prism-climate"
 │       ├── __init__.py            # public API (§7)
 │       ├── _endpoints.py          # URL construction: time-series, normals, releaseDate, gridCount
-│       ├── _fetch.py              # FTP grid transport (primary) + HTTP metadata/fallback; pace, backoff, identify, resumable
+│       ├── _fetch.py              # files: FTP (primary) + HTTPS mirror (fallback); metadata: web service; pace, identify, resumable
 │       ├── _store.py              # destination directory + manifest.json; staleness via releaseDate (§5)
 │       ├── _package.py            # unzip, parse .info.txt / .stn.csv, extract the COG
 │       ├── _normalize.py          # → DataArray: units, CRS, NaN, provenance attrs (§3)
@@ -834,8 +833,8 @@ prism-climate/                     # repo: goldenrod-analytics/prism-climate  (p
 ```
 
 **Runtime dependencies**: `xarray`, `numpy`, `rioxarray`/`rasterio` (→ GDAL), `shapely` (polygon-clip
-geometries), an HTTP client (`requests` or `httpx`) for the metadata services; FTP uses the
-standard-library `ftplib`, so it adds **no** dependency. `netCDF4` only if `?format=nc` is ever
+geometries), an HTTP client (`requests` or `httpx`) for the metadata services and the HTTPS-mirror
+file fallback; FTP uses the standard-library `ftplib`, so it adds **no** dependency. `netCDF4` only if `?format=nc` is ever
 supported; `fsspec` only if remote read lands (deferred, §9). **Constrain, don't pin** — floors with
 no ceiling (e.g. `numpy>=1.24`), an upper bound only where a break is known (packaging §5). Any
 runtime dep beyond this list must be flagged, not added silently (packaging §13).
