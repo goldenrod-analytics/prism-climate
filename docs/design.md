@@ -7,8 +7,8 @@ move them.
 *how* the code is organized and works — module boundaries, function signatures, internals, and the
 testing approach. Where the two disagree, that is a bug to fix, not a difference to live with.
 
-**One input still pending from Tim** (carried as a flag, not a blocker):
-- the output shape `(time, y, x)` — the normalize step and the public API are both written to it. Tim's
+**One input still pending sign-off** (carried as a flag, not a blocker):
+- the output shape `(time, y, x)` — the normalize step and the public API are both written to it. The
   design review confirmed it stands, so the code assumes it with low rework risk.
 
 **Now settled — folded in below.** The grid transport is **FTP** and the store is a user-managed
@@ -166,7 +166,7 @@ def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset: ...       # several
   `prism_climate_version` (the §3 table is the authoritative list of each and where it comes from). Normals get the `prism_normals_period` /
   `prism_normals_version` variant, with the period read from the FGDC `.xml` rather than a `.info.txt`
   field.
-- **Output shape `(time, y, x)` — pending Tim.** A single grid is `time`-length 1; `stack_time`
+- **Output shape `(time, y, x)` — pending sign-off.** A single grid is `time`-length 1; `stack_time`
   concatenates a range along `time`; `to_dataset` combines variables, putting shared attributes on
   the `Dataset` and per-variable attributes (units, element, release date, grid count, dataset type,
   hash) on each member (§3, §7).
@@ -191,9 +191,10 @@ def extract_points(da: xr.DataArray, points: Sequence[PointInput], *,
 
 - **`bbox_of` computes the fetch extent.** It unions the input geometry — a polygon, multipolygon, a
   list of them, or a point (points are degenerate polygons) — and returns its bounding box plus a
-  small **buffer** (default half a cell, so a point or edge exactly on a cell boundary is not lost to
-  a rounding hair). `crop_bbox` crops a decoded grid to that box; this is what runs at fetch time so
-  the store keeps only the destination's area, not full CONUS (the flow figure, §1).
+  small **buffer** (`buffer=None` in the signatures means half a cell, so a point or edge exactly on a
+  cell boundary is not lost to a rounding hair; pass `0.0` to disable it). `crop_bbox` crops a decoded
+  grid to that box; this is what runs at fetch time so the store keeps only the destination's area, not
+  full CONUS (the flow figure, §1).
 - **`mask_geometry` runs on read.** `mode="outside"` sets cells outside the geometry to `NaN`, so the
   result follows the polygon's own boundary rather than its bounding box; `mode="inside"` cuts a hole.
   Both vectorize over a multipolygon or a list of geometries the same way (`rioxarray`/`shapely`). A
@@ -234,7 +235,8 @@ def fetch_metadata(url: str, *, timeout: float = 60.0) -> str: ...          # re
 - **FTP is the primary path.** `FtpTransport` opens one anonymous, passive-mode control connection to
   `prism.oregonstate.edu` (identified by a role address as the login password) and **reuses it across
   a run**; each `retr` opens a fresh passive data connection for one file. FTP has **no
-  bulk/directory download**, so a range is a loop of `retr` calls (F2), not a folder pull.
+  bulk/directory download**, so a range is a loop of `retr` calls (the range-fetch requirement, F2),
+  not a folder pull.
 - **The HTTPS mirror is the fallback.** When an FTP connection can't be opened, `fetch_mirror` does a
   plain GET of the same file from `data.prism.oregonstate.edu` (the mirror URL from `_endpoints`).
   Same tree, same bytes, no per-file cap — so there is no rate-limit refusal to detect and no
@@ -295,7 +297,8 @@ class Store:                        # a directory on disk; open() reads its mani
 ```
 
 - **A directory of cropped grids plus one `manifest.json`.** Each grid is stored cropped to the
-  destination extent (the flow figure, §1), with its ancillary files kept as provenance (F7). No
+  destination extent (the flow figure, §1), with its ancillary files kept as provenance (the
+  preserve-ancillary-files requirement, F7). No
   eviction, no size limits, no SQLite index — those are deferred (requirements §9). The format that
   was an open call is settled by the FTP swap: the plainest thing that works, so a concrete `Store`
   replaces the pluggable `CacheBackend` protocol the HTTP design carried.
@@ -361,7 +364,8 @@ class Destination:
 ```
 
 - **A fetch defines the extent, not a mask.** `fetch` unions `geometry`, takes its bounding box plus
-  `buffer`, crops each grid to that box, and writes it (the store, above; F5). It does **not** mask by
+  `buffer`, crops each grid to that box, and writes it (the store, above; the fetch-defines-extent
+  requirement, F5). It does **not** mask by
   default — the stored raster is the rectangle, so a mask nobody planned at fetch can still be applied
   on read.
 - **`geometry` is required, and set once.** It is stored in the manifest and inherited by later
@@ -528,7 +532,7 @@ PrismClimateError
   discourages parallelism anyway.
 
 **Still open:**
-- **Output shape.** Tim confirmed `(time, y, x)` in the design review, so the code is written to it;
+- **Output shape.** The design review confirmed `(time, y, x)`, so the code is written to it;
   the formal sign-off is tracked as requirements §9 item 5.
 - **Pinned regression values.** *Approach:* pin a few decoded values from a fixture grid as expected
   outputs, so any change that alters numbers fails a test and forces a deliberate `### Changed
