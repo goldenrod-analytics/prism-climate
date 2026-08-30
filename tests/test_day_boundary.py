@@ -11,7 +11,7 @@ path, not a check of any windowing logic:
   3. A missing or altered day-definition raises, rather than shipping a grid without it.
 
 SKIPPED FOR NOW. The decode layer (`_package` / `_normalize`) does not exist yet, and the output
-shape `(time, y, x)` is still Tim's to confirm (docs/requirements.md §3, and the open-decisions
+shape `(time, y, x)` is still pending sign-off (docs/requirements.md §3, and the open-decisions
 list §9). The build sequence puts this test after those modules (§11). When they land, replace the
 skips with real assertions against a SYNTHETIC fixture grid package — a tiny `.tif` + `.info.txt`,
 zipped, built by hand — never live PRISM data (the fixtures rule, §10).

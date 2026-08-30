@@ -493,7 +493,7 @@ both bear on the still-open question of whether a real grid may be committed as 
 
 ---
 
-## 5. FTP as a grid transport — PR #1 review (Tim's "Follow-up: FTP transport")
+## 5. FTP as a grid transport — PR #1 review (the "Follow-up: FTP transport" comment)
 
 **Question.** The requirements' §5–§6 architecture (mandatory cache, refusal memory, 2-second
 pacing, serial-by-default) is derived entirely from the HTTP web service's twice-per-file-per-

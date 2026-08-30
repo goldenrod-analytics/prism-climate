@@ -14,7 +14,7 @@ what this package produces. The two never import each other; they are coupled on
 written data contract (see `docs/requirements.md` §3). **This library must never compute
 degree days** — that is `gddkit` — and must never add another data source.
 
-**Read `docs/requirements.md` before making design decisions**, and Tim's authoritative
+**Read `docs/requirements.md` before making design decisions**, and the authoritative
 `docs/context/prism-climate-handoff.md` behind it. `requirements.md` says *what* the library
 must do; a later `docs/design.md` will say *how*. When a document and the code disagree, that
 disagreement is a bug worth fixing — don't let it stand.

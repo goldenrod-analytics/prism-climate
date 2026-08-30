@@ -17,8 +17,8 @@ pass).
 
 Run this in the **same subscription, resource group, and Container Apps environment the app will
 use**. Egress firewalling varies between a default environment and a locked-down one, so a result
-from the wrong place doesn't transfer. **Ask Tim** for those three names (and whether an environment
-already exists to reuse). A fresh environment you create yourself may not match the app's egress.
+from the wrong place doesn't transfer. **Ask the environment owner** for those three names (and whether
+an environment already exists to reuse). A fresh environment you create yourself may not match the app's egress.
 
 ## Steps
 
@@ -36,7 +36,7 @@ az extension add --name containerapp --upgrade
 az provider register --namespace Microsoft.App --wait
 az provider register --namespace Microsoft.OperationalInsights --wait
 
-# 2. Fill these in from Tim, then run the block.
+# 2. Fill these in from the environment owner, then run the block.
 SUBSCRIPTION="<subscription id or name>"
 RG="<resource group>"
 ENVIRONMENT="<existing Container Apps environment name>"   # reuse the app's, don't invent one
