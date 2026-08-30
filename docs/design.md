@@ -29,31 +29,28 @@ bytes to disk, kept apart from a **pure transform layer** that turns bytes into 
 no network. The transform layer takes and returns arrays and dictionaries only, so it is tested
 against hand-built fixture packages with no live service — which is most of the library's logic.
 
+`__init__` orchestrates both paths below; `_store` checks the manifest to decide which one a request
+takes.
+
 ```
- fetch(dest, …) / open(dest) / Destination methods       ← public API (__init__)
+ fetch(dest, …) / open(dest) / Destination methods    ← public API (__init__) drives both paths
         │
         ▼
-   _store: the manifest says which dates/elements are already on disk
-        │ present ──▶ decode path below (no network)
-        │ missing
-        ▼
+   _store: is this date/element already on disk (per the manifest)?
+
+ WRITE PATH — a miss; the only path that hits the network:
    _fetch: FTP RETR (primary)  ◀── _endpoints builds the FTP path   [network layer]
-        │      └ HTTP /data/get (fallback for bytes); HTTP releaseDate / gridCount (metadata)
-        │  bytes (a whole-CONUS .zip grid package)
-        ▼
-   crop to the destination's extent → _store writes the cropped grid + updates the manifest
-        │
-        ▼
-   _package: unzip → parse .info.txt / .stn.csv → COG    [pure transform]
-        │
-        ▼
-   _normalize: COG → DataArray (CRS, NaN, units, provenance attrs)
-        │
-        ▼
+        └ HTTP /data/get (fallback for bytes); HTTP releaseDate / gridCount (metadata)
+     → a whole-CONUS .zip grid package
+   _package:   unzip → parse .info.txt / .stn.csv → COG             [pure transform]
+   _normalize: COG → DataArray (CRS, NaN, units, provenance attrs)  [pure transform]
+   _subset.crop_bbox: clip the decoded grid to the destination's extent   [pure transform]
+   _store.write: write the cropped .tif + ancillary files, update the manifest
+
+ READ PATH — a hit, and every to_dataarray / to_dataset / extract_points; no network:
+   _store.read → _package → _normalize: the stored crop → DataArray
    _subset (on read): mask outside/inside a geometry / extract points
-        │
-        ▼
-   one variable → DataArray ;  several → assembled into a Dataset
+   one variable → DataArray ;  several → a Dataset ;  points → (time, point)
 ```
 
 The two package halves meet only at the data contract (§3): this library produces contract-shaped
@@ -144,7 +141,8 @@ provenance attributes are set.
 
 ```python
 def to_dataarray(pkg: GridPackage, *, fetch_datetime: datetime,
-                 release_date: str | None, grid_count: int | None) -> xr.DataArray: ...
+                 release_date: str | None, grid_count: int | None,
+                 provisional_cutoff: str | None) -> xr.DataArray: ...
 def stack_time(grids: Sequence[xr.DataArray]) -> xr.DataArray: ...     # a range → (time, y, x)
 def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset: ...       # several variables → Dataset
 ```
@@ -155,9 +153,9 @@ def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset: ...       # several
   raster rather than hardcoding it). Then it sets `units` from the per-element units map (if the element isn't in the
   map, it raises an error instead of guessing a unit).
 - Stamps the provenance attributes — for a time-series grid: `units`, `prism_element`, `prism_region`,
-  `prism_resolution`, `prism_release_date`, `prism_grid_count`, `prism_dataset_type`,
-  `prism_day_definition`, `fetch_datetime`, `content_sha256`, `prism_climate_version` (the §3 table is
-  the authoritative list of each and where it comes from). Normals get the `prism_normals_period` /
+  `prism_resolution`, `prism_release_date`, `prism_grid_count`, `prism_provisional_cutoff`,
+  `prism_dataset_type`, `prism_day_definition`, `fetch_datetime`, `content_sha256`,
+  `prism_climate_version` (the §3 table is the authoritative list of each and where it comes from). Normals get the `prism_normals_period` /
   `prism_normals_version` variant, with the period read from the FGDC `.xml` rather than a `.info.txt`
   field.
 - **Output shape `(time, y, x)` — pending Tim.** A single grid is `time`-length 1; `stack_time`
@@ -246,9 +244,9 @@ def fetch_grid_http(url: str, *, timeout: float = 120.0) -> Fetched: ...    # HT
   missing date. The manifest is the progress marker; nothing separate records it.
 - **Returns:** a `Fetched` (the raw `.zip` bytes, the filename, and the status) for a grid;
   `fetch_metadata` returns the response text.
-- **Does not:** decode, crop, decide staleness, or parallelize by default. (Cropping to the
-  destination extent happens above `_fetch`, in the fetch coordinator that then calls `_store` — see
-  the flow figure in §1.)
+- **Does not:** decode, crop, decide staleness, or parallelize by default. (The write path —
+  package → normalize → crop → store — is sequenced by the `__init__` orchestration, not by `_fetch`;
+  see the flow figure in §1.)
 - **Tested:** the tests swap the real FTP and HTTP calls for stand-ins that return prepared responses,
   so they run offline — checking that one `FtpTransport` serves many `retr`s, that an interrupted
   range re-run fetches only the dates still missing, and (on the HTTP fallback) refusal detection,
@@ -270,6 +268,7 @@ class ManifestEntry:
     content_sha256: str             # hash of the FULL downloaded .tif (before cropping) — provenance
     release_date: str | None
     grid_count: int | None
+    provisional_cutoff: str | None  # the stable/provisional cutoff when fetched — keeps the flag re-evaluable (§3)
 
 @dataclass
 class Manifest:
@@ -283,7 +282,8 @@ class Store:                        # a directory on disk; open() reads its mani
     def has(self, key: GridKey) -> bool: ...
     def read(self, key: GridKey) -> GridPackage: ...         # the cropped .tif + its ancillary files
     def write(self, key: GridKey, pkg: GridPackage, *, content_sha256: str,
-              release_date: str | None, grid_count: int | None) -> None: ...
+              release_date: str | None, grid_count: int | None,
+              provisional_cutoff: str | None) -> None: ...
     def record_refusal(self, key: GridKey, pacific_day: date) -> None: ...   # HTTP fallback only
     def is_refused(self, key: GridKey, pacific_day: date) -> bool: ...
     def remove(self, *, dates=None, elements=None) -> list[GridKey]: ...
@@ -387,8 +387,9 @@ class Destination:
 ## 3. The data contract, in code
 
 The contract (requirements §3) is the whole interface to the consuming package; it must be produced
-identically every time. Each output is an `xarray.DataArray` with dims `(time, y, x)` (or `(time,)`
-for a point), `NaN` for missing, coordinates carrying the CRS, and the provenance attributes below.
+identically every time. Each output is an `xarray.DataArray` with dims `(time, y, x)` for a grid
+(`(time,)` for one extracted point, `(time, point)` for several), `NaN` for missing, coordinates
+carrying the CRS, and the provenance attributes below.
 
 **Where each provenance value comes from:**
 
@@ -398,6 +399,7 @@ for a point), `NaN` for missing, coordinates carrying the CRS, and the provenanc
 | `prism_element`, `prism_region`, `prism_resolution` | the request |
 | `prism_release_date` | the `releaseDate` service (stored in the manifest) |
 | `prism_grid_count` | the `gridCount` service (not the package field) |
+| `prism_provisional_cutoff` | the stable/provisional cutoff date when fetched — stored so a `provisional` flag stays re-evaluable (requirements §3, F4) |
 | `prism_dataset_type` | `PRISM_DATASET_TYPE` from `.info.txt`, verbatim |
 | `prism_day_definition` | the constant `"24h ending 1200Z on the labeled date"` |
 | `fetch_datetime` | set at retrieval |
@@ -408,8 +410,9 @@ for a point), `NaN` for missing, coordinates carrying the CRS, and the provenanc
 `vpdmax` → `hPa`; the solar normals → `MJ m-2 day-1`, and `soltrans` → dimensionless. An element not
 in the map raises.
 
-**Normals variant:** drop `prism_release_date` and `prism_grid_count`; add `prism_normals_period`
-(from the `.xml`) and `prism_normals_version` (from `PRISM_DATASET_VERSION`). `prism_dataset_type`
+**Normals variant:** drop `prism_release_date`, `prism_grid_count`, and `prism_provisional_cutoff`;
+add `prism_normals_period` (from the `.xml`) and `prism_normals_version` (from `PRISM_DATASET_VERSION`).
+`prism_dataset_type`
 stays the verbatim compound token.
 
 **`Dataset` attribute placement** (§7): because units and provenance differ per variable, they live
