@@ -14,7 +14,7 @@ entry below the old one rather than editing the old one away.
 
 ---
 
-## 0. Daily grid-package structure — foundational (requirements §2 table, §9)
+## 0. Daily grid-package structure — foundational (requirements §2 table)
 
 **Question.** What is actually inside a daily PRISM grid package? Confirm the §2 file table for
 the time-series product: which files are present, the contents of `.info.txt` (does
@@ -90,7 +90,7 @@ string, not an `AN`/`LT` enum; and the release-number-vs-gridCount question abov
 
 ---
 
-## 1. The 12Z day boundary — requirements §9 #1
+## 1. The 12Z day boundary — requirements §2 (Day boundary)
 
 **Question.** A PRISM "day" is the 24 hours ending at 12Z, not local midnight. How do `tmin` and
 `tmax` attribute to the labeled calendar date? Establish it against station observations, not from
@@ -122,7 +122,7 @@ below to stay decisive. The rest of the approach stands.
   single global day definition, which matters for a GDD sum.
 
 **Status.** Resolved by the full sweep (see finding). Still to do: fold the result into
-`requirements.md` (close §9 #1, pin `prism_day_definition`) and build `tests/test_day_boundary.py`.
+`requirements.md` (fold into §2 "Day boundary", pin `prism_day_definition`) and build `tests/test_day_boundary.py`.
 
 **Finding (2026-08-27; n=21 dates, 1–21 March 2025; USCRN hourly vs PRISM 4 km cell).** A PRISM
 daily grid labeled with date D corresponds to the **24 hours ending at 12:00 UTC on D**
@@ -148,7 +148,7 @@ Reading of the result:
   observation time. (Tested on four USCRN stations; a wider network mix would harden this.)
 - **Consequence for a consumer:** because the window ends at ~5–6 AM local, PRISM's value for date D
   is drawn almost entirely from the **previous local calendar day's** weather — the afternoon high
-  in `W_12Z_end_D` is D−1's afternoon. This is the one-day offset §9 #1 warns about; `gddkit` must
+  in `W_12Z_end_D` is D−1's afternoon. This is the one-day offset requirements §2 warns about; `gddkit` must
   attribute a PRISM date accordingly.
 - **The ~0.3–1 °C residual** for the winning window is expected — a point station versus a 4 km cell
   (itself upscaled from 800 m), an elevation mismatch, and hourly binning — not a sign of the wrong
@@ -168,7 +168,7 @@ against a fixture we build by hand — never the live service, and never a commi
 
 ---
 
-## 2. Rate-limit behavior on the wire — requirements §9 #2
+## 2. Rate-limit behavior on the wire — requirements §2 (Rate limit)
 
 **Question.** Two parts:
 - (a) When PRISM refuses a second download of the same file within 24 hours, what HTTP status and
@@ -202,13 +202,14 @@ Consequences for the library:
   re-requests a refused file, and no one has to remember to clear a flag once the limit resets.
 - **The window is a *Pacific calendar day*, not a rolling 24 h.** §2's "twice in a 24-hour period"
   should read "twice per Pacific-time calendar day" — the count resets at Pacific midnight.
-- **Part (b) still open (§9 #2b):** whether a *failed* attempt itself counts toward the cap is not
-  answerable from this incident (the two successful downloads already reached the cap of two). Do
+- **Part (b) — now moot (the library never downloads files from the web service, requirements §2):**
+  whether a *failed* attempt itself counts toward the cap is not answerable from this incident (the
+  two successful downloads already reached the cap of two), and no longer matters for the library. Do
   **not** probe it deliberately — "repeated offenses" risk a block.
 
 ---
 
-## 3. Normals endpoint and package contents — requirements §9 #6
+## 3. Normals endpoint and package contents — requirements §2 (30-year normals) and F8
 
 **Question.** Confirm the normals path `…/data/public/normals/<res>/<element>/<date>` against the
 live service: the exact syntax, whether a `region` segment applies, the delivered format (a COG
@@ -217,8 +218,8 @@ present and what it means for a 30-year product rather than one dated model run.
 
 **Status.** Answered 2026-08-27. **There is no normals web-service endpoint** — normals are
 FTP/website only (first finding below). The FTP/HTTPS mirror was then probed and the normals
-packages characterized (second finding). Still open: the solar-variable units, which need one 800m
-download — solar normals exist only at 800m — a scope call for Melanie.
+packages characterized (second finding). The solar-variable units needed one 800m download (solar
+normals exist only at 800m); they were read and confirmed below (third finding).
 
 **Finding (2026-08-27; `probe_normals.py` plus the authoritative web-service PDF).**
 
@@ -256,7 +257,10 @@ served over anonymous FTP at `prism.oregonstate.edu`, mirrored over HTTPS at
 `data.prism.oregonstate.edu` — a static file server, so plain HTTPS GET works (no FTP client needed)
 and the twice-per-day web-service rate limit does not apply here (still paced and identified via
 `_common.fetch_static`). Confirmed against the FTP PDF (last updated 26 Mar 2025, in effect since the
-old FTP tree was retired 30 Sep 2025) and by walking the live tree.
+old FTP tree was retired 30 Sep 2025) and by walking the live tree. **(Superseded by the FTP transport
+decision, §5 below: the library now fetches normals over FTP like every other file, with this HTTPS
+mirror as the fallback — requirements §2 and F8. This probe used HTTPS only because it predated that
+decision.)**
 
 **Path and filename.**
 ```
@@ -334,7 +338,7 @@ synthesize). All four solar-variable units are verified live. The probe has no l
 
 ---
 
-## 4. Version signals and the provisional/stable threshold — requirements §9 #6
+## 4. Version signals and the provisional/stable threshold — requirements §2 (Version signal)
 
 **Question.** Confirm the two version services (`releaseDate` and `gridCount`) and the threshold the
 provisional/stable rule rests on: that the grid count tops out at 8 daily / 7 monthly and stops
