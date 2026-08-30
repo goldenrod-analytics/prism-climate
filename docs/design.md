@@ -301,7 +301,10 @@ class Store:                        # a directory on disk; open() reads its mani
   replaces the pluggable `CacheBackend` protocol the HTTP design carried.
 - **The content hash is of the *full downloaded* `.tif`, computed before cropping**, so
   `content_sha256` still identifies the exact source grid even though the stored raster is the crop —
-  keeping the provenance attr meaning what the data contract (§3) says it means.
+  keeping the provenance attr meaning what the data contract (§3) says it means. Two consequences to
+  state plainly: it **can't be recomputed from what's on disk** (the stored `.tif` is the crop, so the
+  hash is a source-identity claim, not a checksum of the file), and the kept `.stx` / `.tif.aux.xml`
+  statistics describe the **full source grid, not the crop**.
 - **One geometry per destination.** The manifest records the extent as GeoJSON, fixed at the first
   fetch and inherited by later ones; a different area is a different destination. The per-grid key
   carries no spatial component because every grid in the destination shares that one extent.
@@ -335,7 +338,7 @@ def fetch(dest: str | Path, *, element: str, dates: str | Sequence[str],
           geometry: GeometryInput, res: str = "800m", region: str = "us",
           dataset: str = "an", buffer: float | None = None,
           replace: bool = False) -> "Destination": ...
-def open(dest: str | Path) -> "Destination": ...      # read the manifest (local path, or a remote URI read-only)
+def open(dest: str | Path) -> "Destination": ...      # read the manifest for a local destination directory
 def provisional_boundary(element: str, *, res: str = "800m", region: str = "us") -> str: ...
 
 class Destination:
