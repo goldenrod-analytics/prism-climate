@@ -1,6 +1,6 @@
 """Probe: can we fetch PRISM grids over anonymous FTP instead of the rate-limited web service?
 
-This is the probe Tim's review gated the FTP-transport decision on (PR #1, the "Follow-up: FTP
+This is the probe the PR #1 review gated the FTP-transport decision on (the "Follow-up: FTP
 transport" comment). The requirements' whole §5-§6 architecture — mandatory cache, refusal memory,
 2-second pacing, serial-by-default — is derived from the HTTP service's twice-per-file-per-Pacific-
 day rate limit. PRISM also serves the same COG zips over anonymous FTP at `prism.oregonstate.edu`,
@@ -14,7 +14,7 @@ most of that architecture becomes optional. So this probe answers four concrete 
      passive data connections is exactly what cloud egress firewalls tend to block — so this is
      the step that decides the deployment question, and the reason the DECISIVE run of this script
      is from inside an Azure Container Apps job, not a workstation. Same script, run there.
-  3. **The directory tree.** Confirm the layout Tim's FTP doc describes
+  3. **The directory tree.** Confirm the layout the PRISM FTP doc describes
      (`category / region / resolution / variable / timestep / year`) and learn the exact path
      tokens for a daily time-series grid, so the library can build a path without guessing.
   4. **Connection longevity.** FTP has no bulk/directory download — fetching a year is one `RETR`
@@ -46,7 +46,7 @@ import zipfile
 
 from _common import MIN_INTERVAL_SECONDS
 
-# PRISM's anonymous FTP host (Tim's FTP doc, rev. 26 Mar 2025). The HTTPS mirror we already use for
+# PRISM's anonymous FTP host (the FTP PDF, rev. 26 Mar 2025). The HTTPS mirror we already use for
 # normals (data.prism.oregonstate.edu) serves the same tree; this probe deliberately exercises the
 # FTP protocol, because the passive-data-connection question (2) is what HTTPS cannot answer.
 PRISM_FTP_HOST = "prism.oregonstate.edu"

@@ -1,6 +1,6 @@
 # prism-climate — Requirements
 
-**Status:** Draft for review (Tim). The authoritative, standalone statement of what the library must do, grounded in the verified PRISM web-service and FTP documentation and the live services.
+**Status:** Draft for review. The authoritative, standalone statement of what the library must do, grounded in the verified PRISM web-service and FTP documentation and the live services.
 **Author:** Melanie, with Claude Code.
 **Date:** 2026-08-27 (FTP transport folded in 2026-08-29).
 
@@ -730,7 +730,7 @@ BIL); the releaseDate path uses a single slash.
 may still be needed is the `prior_versions/` check in item 4, if normals version selection is taken
 up.)*
 
-**Still needs Tim** (item 5; item 6 below is now resolved):
+**Still needs sign-off** (item 5; item 6 below is now resolved):
 5. **Confirm the output shape** before either package's code depends on it (the data contract, §3).
    Every output is a three-dimensional `(time, y, x)` array — time, north–south, east–west — and a
    point series is `(time,)`. The library never returns a fourth dimension; assembling any higher-
@@ -870,7 +870,7 @@ changing which grid vintage a user reads changes their numbers with nothing in t
 
 ## 11. Suggested build sequence (after this doc is signed off)
 
-1. Resolve the remaining Tim item in the open-decisions list (§9) — the output-shape confirmation
+1. Resolve the remaining open item awaiting sign-off in the open-decisions list (§9) — the output-shape confirmation
    (all probe work, normals included, is now done); confirm the four Trusted-Publishing constants
    (the repo & packaging section, §10) before claiming.
 2. Repo hygiene **first commit** (packaging §3): `LICENSE` (Apache-2.0), `.gitignore`, pre-commit
@@ -887,4 +887,4 @@ changing which grid vintage a user reads changes their numbers with nothing in t
    PRISM's own date label — the library records the boundary, it does not compute one.
 7. Ship a real, minimal, tested `0.1.0` (tag `v0.1.0`) to claim the name — **not** a placeholder
    squat; run the TestPyPI dry run before real PyPI. Defer the substantive release + announcement
-   per the release-timing policy (§9). Tim reviews plan and code.
+   per the release-timing policy (§9). The reviewer reviews the plan and code.
