@@ -107,23 +107,25 @@ wrong, raise it — do not route around it.
 
 ### Download whole grids over FTP — never byte-range, never parallel
 
-**Reversed 2026-08-29** (this was "download-and-cache only"): grids now come over PRISM's anonymous
-**FTP**, which has no documented per-file rate limit, and land in a **user-managed destination
-directory**, not a mandatory cache. The old boundary rested entirely on the HTTP web service's
-twice-per-Pacific-day cap; FTP removes that premise. What survives the reversal, and why:
+**Reversed 2026-08-29** (this was "download-and-cache only"): all files — grids *and* normals — now
+come from PRISM's **FTP** tree (HTTPS mirror as fallback), which has no documented per-file rate
+limit, and land in a **user-managed destination directory**, not a mandatory cache. The old boundary
+rested entirely on the HTTP web service's twice-per-Pacific-day cap; the FTP/HTTPS file tree removes
+that premise. What survives the reversal, and why:
 
 - **Still whole-file, never byte-range.** No `/vsicurl`, `/vsizip`, partial-COG, or byte-range reads.
   A grid is a zipped COG fetched whole — foreclosed by the file's shape, not by the rate limit, so
   this stands. (Reading a bare COG read-only from object storage is a *deferred* capability, `docs/requirements.md`
   §9, not a live fetch path.)
-- **FTP is primary; the HTTP `/data/get/` endpoint is only a fallback for bytes**, and the metadata
-  services (`releaseDate`, `gridCount`) stay on HTTP — a directory tree cannot answer a version query.
-- **Fetch serially and politely.** FTP has no cap, but PRISM blocks by **IP address**, and a shared
-  cloud egress address widens the blast radius — so stay serial, paced, and identified, reusing one
-  control connection rather than opening many. Any parallelism must be opt-in, capped, and loudly
-  documented.
-- **Never retry into a rate-limit rejection** on the HTTP fallback. Retrying is what escalates to an
-  IP block. Back off and surface a clear error instead.
+- **Files: FTP primary, HTTPS mirror fallback.** All files — grids *and* normals — come from PRISM's
+  directory tree: FTP at `prism.oregonstate.edu` first, the HTTPS mirror at `data.prism.oregonstate.edu`
+  when FTP can't connect. Neither is rate-limited. The web service (`services.nacse.org`) is
+  **metadata-only** (`releaseDate`, `gridCount`) — the library never downloads a file there, because
+  its `/data/get/` endpoint is the one path with the twice-per-day cap.
+- **Fetch serially and politely.** Neither file path has a cap, but PRISM blocks by **IP address**,
+  and a shared cloud egress address widens the blast radius — so stay serial, paced, and identified,
+  reusing one FTP control connection rather than opening many. Any parallelism must be opt-in, capped,
+  and loudly documented.
 - **Never discard the ancillary files** in a grid package (`.info.txt`, `.stn.csv`, `.xml`, …). They
   are the evidence of which model run produced a grid.
 
