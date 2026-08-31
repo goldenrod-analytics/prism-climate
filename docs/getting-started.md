@@ -1,9 +1,9 @@
 # Getting started with prism-climate
 
-This walks through a first session with `prism-climate`: install it, fetch a few PRISM grids for a
-small area, load them as `xarray` objects, pull a point time series, and check whether the grids are
-final or still provisional. By the end you will have a directory of grids you can reopen later and
-hand to any analysis that reads `xarray`.
+This walks through a first session with `prism-climate`: install it, fetch a PRISM grid for an area
+(New Mexico), load it as an `xarray` object, plot it, pull a point time series, and check whether the
+grid is final or still provisional. By the end you will have a directory of grids you can reopen
+later and hand to any analysis that reads `xarray`.
 
 `prism-climate` knows everything true about PRISM and nothing about any particular downstream
 science. It fetches, stores, and decodes grids with enough provenance to reproduce a result later.
@@ -46,15 +46,15 @@ Give `fetch` a destination directory, an element, some dates, and a geometry. Th
 import prism_climate as pc
 from shapely.geometry import box
 
-# a small box over central New Mexico (lon/lat, EPSG:4326)
-area = box(-107.0, 34.5, -106.0, 35.5)
+# New Mexico (lon/lat, EPSG:4326)
+area = box(-109.05, 31.33, -103.0, 37.0)
 
 grids = pc.fetch(
     "~/prism/nm",
     element="tmin",
-    dates=["2024-05-01", "2024-05-08", "2024-05-15"],
+    dates="2024-05-01",
     geometry=area,
-    res="800m",          # or "4km"
+    res="4km",           # or "800m" — the native resolution, ~25x larger
 )
 ```
 
@@ -71,14 +71,60 @@ annually. Pass `dates` or `start`/`end`, never both.
 
 ## Load grids as xarray
 
-`to_dataarray` returns one variable as a `(time, y, x)` array, cropped to the destination's extent:
+`to_dataarray` returns one variable as a `(time, y, x)` array, cropped to the destination's extent,
+with units, CRS, and provenance already attached:
 
 ```python
 da = grids.to_dataarray("tmin")
-da.dims          # ('time', 'y', 'x')
-da.attrs["units"]                 # 'degC'  — always set, never inferred
-da.attrs["prism_day_definition"]  # '24h ending 1200Z on the labeled date'
 ```
+
+```text
+<xarray.DataArray 'tmin' (time: 1, y: 139, x: 147)>
+array([[[...]]], dtype=float32)
+Coordinates:
+  * time         (time) datetime64[s] 2024-05-01
+  * y            (y) float64 37.04 37.0 36.96 ... 31.37 31.33 31.29
+  * x            (x) float64 -109.1 -109.0 -109.0 ... -103.1 -103.0 -103.0
+    spatial_ref  int64 0
+Attributes:
+    units:                     degC
+    prism_element:             tmin
+    prism_region:              us
+    prism_resolution:          4km
+    prism_release_date:        2024-12-17
+    prism_grid_count:          8
+    prism_provisional_cutoff:  2026-01-31
+    prism_dataset_type:        an91/r2112
+    prism_day_definition:      24h ending 1200Z on the labeled date
+    fetch_datetime:            2026-08-31T19:36:10+00:00
+    content_sha256:            d4a8e48165035e65...
+    prism_climate_version:     0.1.0
+```
+
+Units are always set (never inferred), the CRS rides on the coordinates, and every provenance
+attribute is present — which PRISM version produced the grid, when you fetched it, and its content
+hash.
+
+## See the grid
+
+`prism-climate` doesn't draw plots — the array it hands back is a plain `xarray.DataArray`, so you
+plot it with `xarray`'s own `.plot()` (which uses `matplotlib`):
+
+```python
+import matplotlib.pyplot as plt
+
+grids.to_dataarray("tmin").isel(time=0).plot(cmap="viridis")
+plt.show()
+```
+
+![PRISM tmin over New Mexico on 2024-05-01, 4km](img/getting-started-grid.png)
+
+*Minimum temperature (°C) across New Mexico, 1 May 2024, from PRISM at 4 km. Data: PRISM Climate
+Group, Oregon State University, https://prism.oregonstate.edu.* You can see the terrain — the cool
+high country of the Sangre de Cristo and the western mountains against the warmer Rio Grande valley
+and the southern desert.
+
+## Masking and several variables
 
 The stored grid is the rectangle around your area. To follow the geometry's real boundary instead,
 mask on read — this sets the cells outside the shape to `NaN` without shrinking the grid:
@@ -92,7 +138,7 @@ Several variables that share the grid come back as a `Dataset`. Fetch each eleme
 separate downloads), then load them together:
 
 ```python
-grids.fetch(element="tmax", dates=["2024-05-01", "2024-05-08", "2024-05-15"])
+grids.fetch(element="tmax", dates="2024-05-01")
 ds = grids.to_dataset(["tmin", "tmax"])
 ```
 
@@ -108,13 +154,23 @@ series = grids.extract_points(
     element="tmin",
     ids=["ABQ", "EDG"],
 )
-series.dims                          # ('time', 'point')
-series["cell_x"], series["cell_y"]   # the snapped cell centres
-series.attrs["points_outside_grid"]  # ids of any points that fell off the grid
 ```
 
-A point off the grid comes back as `NaN` — but so does ocean, so its id is listed in
-`points_outside_grid` to tell the two apart.
+```text
+<xarray.DataArray 'tmin' (time: 1, point: 2)>
+array([[9.4802, 1.7578]], dtype=float32)
+Coordinates:
+  * time           (time) datetime64[s] 2024-05-01
+  * point          (point) object 'ABQ' 'EDG'
+    requested_lon  (point) float64 -106.6 -106.3
+    requested_lat  (point) float64 35.1 34.9
+    cell_x         (point) float64 -106.6 -106.3
+    cell_y         (point) float64 35.08 34.92
+```
+
+The result carries both your requested coordinate and the cell centre it snapped to. A point off the
+grid comes back as `NaN` — but so does ocean, so its id is listed in the `points_outside_grid`
+attribute to tell the two apart. (One point returns a flat `(time,)` series instead.)
 
 ## Is a grid final or still provisional?
 
@@ -124,14 +180,16 @@ a stable grid can be re-released by a bulk reprocess. `prism-climate` reads this
 service, so you can check without downloading a grid.
 
 ```python
-info = grids.release_info(element="tmin", start="2024-05-01", end="2024-05-31")
-info[0].release_date    # when PRISM last reprocessed this date
-info[0].grid_count      # 1–8
-info[0].provisional     # True while still on the version climb
+info = grids.release_info(element="tmin", start="2024-05-01", end="2024-05-01")
+info[0]   # ReleaseInfo(data_date='2024-05-01', release_date='2024-12-17',
+          #             grid_count=8, provisional=False)
 
 # where the stable/provisional boundary sits today (a queried date, not a fixed window)
-cutoff = pc.provisional_boundary("tmin", res="800m")
+pc.provisional_boundary("tmin", res="4km")   # '2026-01-31'
 ```
+
+The `2024-05-01` grid is stable (grid count 8, so `provisional=False`), last reprocessed 2024-12-17.
+The boundary call reports that everything after 2026-01-31 is still provisional today.
 
 Every grid also carries its release date, grid count, and the cutoff used to classify it in its
 provenance attributes, so a stored `provisional` flag stays meaningful later.
@@ -173,15 +231,36 @@ norm = pc.fetch_normals(
     "~/prism/nm-normals",
     element="tmin",
     timestep="monthly",
-    period=[f"2020{m:02d}" for m in range(1, 13)],   # all twelve monthly normals
+    period="202001",   # January; pass a list like [f"2020{m:02d}" for m in range(1, 13)] for all 12
     geometry=area,
+    res="4km",
 )
-monthly = norm.to_dataarray("tmin")   # a (time, y, x) cube over the placeholder year
+jan = norm.to_dataarray("tmin")
+```
+
+```text
+<xarray.DataArray 'tmin' (time: 1, y: 139, x: 147)>
+array([[[-6.17, -6.25, ..., -7.34, -7.30],
+        ...,
+        [-1.57, -1.74, ..., -1.51, -1.55]]], dtype=float32)
+Coordinates:
+  * time  (time) datetime64[s] 2020-01-01
+  * y     (y) float64 37.04 37.0 ... 31.33 31.29
+  * x     (x) float64 -109.1 -109.0 ... -103.0 -103.0
+Attributes:
+    units:                  degC
+    prism_element:          tmin
+    prism_resolution:       4km
+    prism_normals_period:   1991-2020
+    prism_normals_version:  M5
+    prism_dataset_type:     an91/r2207h, normals/9120.b
+    prism_day_definition:   24h ending 1200Z on the labeled date
 ```
 
 A normal is a 30-year average, not a dated model run, so it carries `prism_normals_period` and
-`prism_normals_version` in place of a release date and grid count. A normals destination and a
-time-series destination are kept separate: each refuses the other's fetch.
+`prism_normals_version` in place of a release date and grid count, and its `time` label is the 2020
+placeholder. A normals destination and a time-series destination are kept separate: each refuses the
+other's fetch.
 
 ## Reopen, extend, and prune
 
