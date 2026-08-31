@@ -30,6 +30,9 @@ Guidelines:
   meaning, then the shorthand in parentheses if you'll reuse it.
 - **Define a term where it's used, not elsewhere.** A reader should not have to hunt for a
   glossary or scroll to another section.
+- **Cross-references count as names too.** "See §5" or "this is what F4 is for" makes the
+  reader look something up before your sentence resolves. Say what lives there: "the section
+  on the cache mechanism (§5)." The number is a locator, not the thing's identity.
 - **Terseness is fine only for vocabulary the reader definitely already holds** — not
   merely because we defined it once. When unsure, expand. A few extra words now is a good
   trade against a clarifying question later.
@@ -66,14 +69,43 @@ preposition or a verb reads far more easily, even when it takes more words.
 - **When three or more nouns stack up as modifiers, unpack them** — reach for "of," "for,"
   "when," or a verb to show how they relate.
 
-### Example
+### Examples from real reviews
 
-> **Noun stack:** the shifted-prediction-notify question
->
-> **Unpacked:** the question of how to notify when a prediction shifts
+Each is longer than the stack it replaces, and each reads more easily. Add to this list as
+more surface in review.
 
-Longer, and much easier to read. This is a frequent habit to watch for — err toward
-unpacking.
+1. **A question stacked in front of a noun** — unpack it into an actual question with a verb.
+
+   > **Noun stack:** the shifted-prediction-notify question
+   >
+   > **Unpacked:** the question of how to notify when a prediction shifts
+
+2. **A condition and its outcome both crammed ahead of the noun** — lead with the condition
+   ("when … is refused"), then ask the plain question.
+
+   > **Noun stack:** what HTTP status/body a refused second-same-file download returns
+   >
+   > **Unpacked:** When a second download of the same file is refused, what HTTP status/body
+   > is returned?
+
+   "refused second-same-file download" forces the reader to resolve four modifiers before the
+   noun lands — it's a *download*, of the *same file*, for the *second* time, that was
+   *refused*. Naming the condition first means nothing has to be held in suspense.
+
+---
+
+## Metaphor comes after the plain statement, never instead of it
+
+Words like *load-bearing*, *blast radius*, or *the primary interface* are pictures standing
+in for a plain fact. They read well **once the reader already holds the fact** — and read as
+fog before that. State the fact first, then reach for the metaphor if it adds something.
+
+- **Plain first, picture second.** "The mechanism the cloud job actually depends on" — *then*
+  "it's the load-bearing wall here," if you want the image at all. A reader who doesn't share
+  the picture is left holding nothing.
+- **A metaphor is never the only version of a claim.** If deleting the figure of speech would
+  leave the sentence meaningless, the sentence never made its point in plain words to begin
+  with.
 
 ---
 
