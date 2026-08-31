@@ -323,6 +323,35 @@ carries enough to diagnose both:
 `gddkit` passes these through to its own output, so an accumulated-GDD raster stays traceable to the
 exact grids that produced it. That property is the point; protect it.
 
+> **⚠ Pending `gddkit` confirmation** (implemented and in use; to be ratified with `gddkit`'s
+> maintainer, then this marker removed). The two rules below cover the multi-date and multi-variable
+> shapes the original single-grid contract did not spell out.
+
+**Where the provenance attributes live, by shape.** The table above is the **single-grid** form: each
+attribute is a scalar on the `DataArray`. When an output spans several dates or several variables, the
+attributes that vary per date can no longer be scalars, so they move onto the coordinates while the
+invariant attributes stay put:
+
+- **A single grid** (`time` length 1) → every attribute is a **scalar attribute**, exactly as the
+  table lists.
+- **One variable, several dates** (a `(time, y, x)` cube) → the attributes that vary per date —
+  `prism_release_date`, `prism_grid_count`, `prism_provisional_cutoff`, `prism_dataset_type`,
+  `content_sha256`, `fetch_datetime` — become **coordinates indexed along `time`** (one value per
+  date), read as `cube["prism_release_date"]` and kept aligned under `.sel(time=…)`. The invariant
+  attributes — `units`, `prism_element`, `prism_region`, `prism_resolution`, `prism_day_definition`,
+  `prism_climate_version` — stay scalar attributes.
+- **Several variables** (a `Dataset`) → the same per-date coordinates, **prefixed with the variable
+  name** (`tmin_prism_release_date`, `tmax_prism_grid_count`, …), because a `Dataset` shares one
+  coordinate namespace and two variables' per-date values differ. Per-variable facts (`units`,
+  `prism_element`) live on each member; the shared ones (region, resolution, day definition, package
+  version) live on the `Dataset`.
+
+**A version attribute may be absent — never a silent `None`.** The grid file and the version metadata
+come from different PRISM services. If the metadata service is unreachable at fetch time, the grid is
+still delivered, but `prism_release_date` / `prism_grid_count` / `prism_provisional_cutoff` are
+**omitted** (the library warns loudly, once) rather than set to a placeholder. So `gddkit` must treat
+those three as *may be absent* and never read a missing one as a value.
+
 **The normals case (F8).** A 30-year normal is not a dated model run, so the two attrs that track
 PRISM's re-modeling do not apply. For normals, replace `prism_release_date` and `prism_grid_count`
 with the two below; every other attr keeps its meaning. Note `prism_dataset_type` is **not** the bare
