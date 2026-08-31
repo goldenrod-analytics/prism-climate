@@ -49,7 +49,7 @@ from shapely.geometry import box
 # New Mexico (lon/lat, EPSG:4326)
 area = box(-109.05, 31.33, -103.0, 37.0)
 
-grids = pc.fetch(
+nm = pc.fetch(
     "~/prism/nm",
     element="tmin",
     dates="2024-05-01",
@@ -58,12 +58,16 @@ grids = pc.fetch(
 )
 ```
 
+`fetch` returns a **destination handle** — here named `nm` for the area it covers. It is a lightweight
+pointer to the directory on disk, not the grid data itself: you download more grids *through* it and
+load arrays *out of* it (below). Naming it after the area keeps it clear when you hold more than one.
+
 `dates` takes a single date or a list (contiguous or scattered). For a contiguous stretch, pass
 `start`/`end` instead and the range is expanded for you. Either way the store skips dates it already
 has, so a re-run resumes where it left off:
 
 ```python
-grids.fetch(element="tmin", start="2024-05-16", end="2024-05-31")   # geometry is inherited
+nm.fetch(element="tmin", start="2024-05-16", end="2024-05-31")   # geometry is inherited
 ```
 
 The timestep follows the format: `start="2024-05-01"` expands daily, `"2024-05"` monthly, `"2024"`
@@ -75,7 +79,7 @@ annually. Pass `dates` or `start`/`end`, never both.
 with units, CRS, and provenance already attached:
 
 ```python
-da = grids.to_dataarray("tmin")
+da = nm.to_dataarray("tmin")
 ```
 
 ```text
@@ -113,7 +117,7 @@ plot it with `xarray`'s own `.plot()` (which uses `matplotlib`):
 ```python
 import matplotlib.pyplot as plt
 
-grids.to_dataarray("tmin").isel(time=0).plot(cmap="viridis")
+nm.to_dataarray("tmin").isel(time=0).plot(cmap="viridis")
 plt.show()
 ```
 
@@ -134,9 +138,9 @@ GeoJSON of the state):
 ```python
 import numpy as np
 
-tmin_nm = grids.to_dataarray("tmin", geometry=nm_outline, mask="outside")
+tmin_nm = nm.to_dataarray("tmin", geometry=nm_outline, mask="outside")
 
-np.isfinite(grids.to_dataarray("tmin").values).sum()   # cells in the bounding box -> 19906
+np.isfinite(nm.to_dataarray("tmin").values).sum()   # cells in the bounding box -> 19906
 np.isfinite(tmin_nm.values).sum()                       # cells inside the outline  -> 17974
 ```
 
@@ -153,8 +157,8 @@ a separate download (PRISM serves one per file), but that is one call, and each 
 lands. Then `to_dataset` combines the stored variables into one `Dataset`:
 
 ```python
-grids.fetch(element=["tmin", "tmax"], dates="2024-05-01")   # two downloads, one call
-ds = grids.to_dataset(["tmin", "tmax"])
+nm.fetch(element=["tmin", "tmax"], dates="2024-05-01")   # two downloads, one call
+ds = nm.to_dataset(["tmin", "tmax"])
 ```
 
 ```text
@@ -187,7 +191,7 @@ one or more points; the result is `(time, point)` and keeps both your requested 
 cell centre it snapped to.
 
 ```python
-series = grids.extract_points(
+series = nm.extract_points(
     [(-106.6, 35.1), (-106.3, 34.9)],
     element="tmin",
     ids=["ABQ", "EDG"],
@@ -216,9 +220,9 @@ One date is a single grid; to watch a value move through the year, fetch a range
 extract a point. The result is a `(time,)` series `xarray` plots as a line:
 
 ```python
-monthly = pc.fetch("~/prism/nm-monthly", element="tmin",
-                   start="2024-01", end="2024-12", geometry=area, res="4km")
-tmin_abq = monthly.extract_points([(-106.6, 35.1)], element="tmin", ids=["ABQ"])
+nm_monthly = pc.fetch("~/prism/nm-monthly", element="tmin",
+                      start="2024-01", end="2024-12", geometry=area, res="4km")
+tmin_abq = nm_monthly.extract_points([(-106.6, 35.1)], element="tmin", ids=["ABQ"])
 
 tmin_abq.plot(marker="o")   # a (time,) series -> a line plot
 ```
@@ -242,7 +246,7 @@ a stable grid can be re-released by a bulk reprocess. `prism-climate` reads this
 service, so you can check without downloading a grid.
 
 ```python
-info = grids.release_info(element="tmin", start="2024-05-01", end="2024-05-01")
+info = nm.release_info(element="tmin", start="2024-05-01", end="2024-05-01")
 info[0]   # ReleaseInfo(data_date='2024-05-01', release_date='2024-12-17',
           #             grid_count=8, provisional=False)
 
@@ -263,10 +267,10 @@ you can refresh only what needs it:
 
 ```python
 # grids PRISM has re-released since you fetched them — one metadata call, no download
-stale = grids.stale_grids(element="tmin")
+stale = nm.stale_grids(element="tmin")
 
 # grids still provisional (grid count below the maximum) — read from the manifest, no network
-provisional = grids.provisional_grids(element="tmin")
+provisional = nm.provisional_grids(element="tmin")
 ```
 
 Both return the stored grids' keys, `(element, region, resolution, date)`. To refresh just the ones
@@ -274,7 +278,7 @@ PRISM has moved, pull the dates out and re-fetch them:
 
 ```python
 dates = [key[3] for key in stale]
-grids.fetch(element="tmin", dates=dates, replace=True)   # re-fetch only what changed
+nm.fetch(element="tmin", dates=dates, replace=True)   # re-fetch only what changed
 ```
 
 `stale_grids` compares each stored grid's release date against the live one; `provisional_grids`
@@ -289,7 +293,7 @@ placeholder would otherwise stack onto a run of real dates, **normals live in th
 — use the module-level `fetch_normals`, and pass one period or a list:
 
 ```python
-norm = pc.fetch_normals(
+nm_normals = pc.fetch_normals(
     "~/prism/nm-normals",
     element="tmin",
     timestep="monthly",
@@ -297,7 +301,7 @@ norm = pc.fetch_normals(
     geometry=area,
     res="4km",
 )
-jan = norm.to_dataarray("tmin")
+jan = nm_normals.to_dataarray("tmin")
 ```
 
 ```text
@@ -339,13 +343,13 @@ There is no session state. Reopen a destination later and you get the same handl
 reading the manifest touches no network.
 
 ```python
-grids = pc.open("~/prism/nm")
-grids.geometry                                  # the area this destination covers
+nm = pc.open("~/prism/nm")
+nm.geometry                                  # the area this destination covers
 
-grids.fetch(element="tmin", dates=["2024-05-22"])          # extend with more dates
+nm.fetch(element="tmin", dates=["2024-05-22"])          # extend with more dates
 
-grids.remove(dates=["2024-05-01"], elements=["tmin"])      # returns what it removed
-grids.destroy()                                            # remove the whole directory
+nm.remove(dates=["2024-05-01"], elements=["tmin"])      # returns what it removed
+nm.destroy()                                            # remove the whole directory
 ```
 
 ## Saving decoded outputs
