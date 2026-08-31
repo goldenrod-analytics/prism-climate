@@ -685,6 +685,7 @@ Each records *why* and *what it waits on*, so a deferral is never a bare mention
 | Internal chunking / overviews | faster local clips if PRISM's COGs aren't internally tiled | a probe of the COG layout |
 | Direct shapefile (`.shp`) reading | shapely, GeoJSON paths, and geopandas duck-typing already cover geometry input | `pyogrio` as an optional extra, only if asked |
 | Async / concurrent fetching | sync matches the serial, paced fetch discipline; parallelism is deliberately discouraged | a real concurrency need — *not* resume, which is already in 0.1 (F2, §6) |
+| Repair version metadata for already-stored grids | when the release-date/grid-count service is unavailable at fetch time, 0.1 stores the grid, warns loudly, and leaves the version fields (release date, grid count, provisional cutoff) absent. A re-run skips a grid that is already on disk, so it never backfills that metadata — unlike a *missing* grid, which resumable fetch does re-fetch (F2). Filling it in today means `fetch(replace=True)`, which needlessly re-downloads the grid | a manifest-only repair pass that re-queries the metadata service for stored grids whose version fields are absent and updates the manifest with no re-download — most of the query work already exists in the staleness check (`stale_grids`) |
 
 Not on this list on purpose: **resumable fetches** are already in 0.1 (F2, §6 — a re-run skips what's
 already stored and continues from the first missing date); the **FTP transport** is resolved (see

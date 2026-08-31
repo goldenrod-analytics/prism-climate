@@ -593,10 +593,16 @@ only the single-grid form.
   existing `_store.is_provisional`, instead of a hardcoded 8.
 - **`provisional_boundary` caps its releaseDate range to PRISM's newest available date.** PRISM
   refuses a range that runs past the newest grid and names the last valid day in the body (§2); the
-  walk reads that and retries. The cutoff is computed **once per fetch** and now **surfaces on
-  failure** rather than being swallowed into `None` — a fetch will not silently ship a grid with a
-  missing `prism_provisional_cutoff`. (This makes a fetch depend on the metadata service being
-  reachable — a deliberate "fail loudly" choice, worth confirming in review.)
+  walk reads that and retries. The cutoff is computed **once per fetch**.
+- **Version metadata is best-effort, but loud.** All three version fields — release date, grid
+  count, and provisional cutoff — behave alike: the grid download succeeds on its own (over FTP, a
+  different host from the metadata web service), so a metadata outage does **not** abort the fetch.
+  Instead the grid is stored, a `ProvenanceWarning` fires once for the fetch, and the missing fields
+  are simply absent from the output — never a silent `None` that would read as real provenance. A
+  re-run does not backfill an already-stored grid, so a deferred manifest-only repair pass is on the
+  post-0.1 list (requirements, "Deferred to a later release"). (This reverses an earlier "fail
+  loudly, abort the fetch" choice, on the reasoning that a working file download should not be killed
+  by a metadata blip, and that all three version fields should share one policy.)
 - **Staleness is wired to the surface:** `Destination.stale_grids` compares stored release dates to
   the live service, `provisional_grids` derives the flag from the manifest (F4/§5).
 - **`extract_points` honours the §3 shapes** — `(time,)` for one point, `(time, point)` for several.

@@ -49,8 +49,11 @@ a real project. A version number, once uploaded to PyPI, can never be reused —
 - The provisional flag from `release_info` now uses the per-timestep maximum (7 for monthly, 8 for
   daily), so a stable monthly grid is no longer mislabeled provisional.
 - `provisional_boundary` caps its releaseDate range to PRISM's newest available date (which PRISM
-  names when it refuses a too-long range), instead of failing; and the cutoff is computed once per
-  fetch and surfaces on failure rather than being silently dropped to `None`.
+  names when it refuses a too-long range), instead of failing; the cutoff is computed once per fetch.
+- Version metadata (release date, grid count, provisional cutoff) is best-effort but loud: if
+  PRISM's metadata service is unavailable, the grid still downloads and is stored, a
+  `ProvenanceWarning` fires, and the version fields are left absent — never a silent `None`, and a
+  metadata outage never aborts a working download.
 - A non-404 4xx from the mirror raises `PermanentError`, not `TransientError`.
 - `extract_points` returns `(time,)` for a single point and `(time, point)` for several, matching
   the data contract.
