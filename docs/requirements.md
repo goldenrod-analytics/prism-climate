@@ -620,154 +620,60 @@ deferred, read-only capability (§9), not part of 0.1.
 
 ---
 
-## 9. Open decisions & TODOs — do not resolve unilaterally
+## 9. Open items, deferrals, and decisions on record
 
-On DECISION/TODO items, **stop and ask** rather than choosing a default.
+Genuinely-open work is short — see **Still to do** below. Most early decisions are settled and folded
+into the body of this document; this section keeps only what is still to do, what is deliberately
+deferred to a later release, and a compact record of the decisions worth pointing back to. On
+anything still marked a DECISION, **stop and ask** rather than choosing a default.
 
-**How the open questions about PRISM get answered — probes, not tests.** Several of the questions
-here can only be settled by watching the live service behave — the 12Z day boundary, the rate-limit
-behavior on the wire, the normals endpoint, the version threshold. We answer these with *probes* —
-small scripts that fetch from the live PRISM service to record what it actually does. A probe is a
-different thing from a test, and the two live in different places:
+**Probes vs. tests.** Some questions about PRISM can only be settled by watching the live service —
+the day boundary, the rate-limit behaviour, the normals endpoint. We answer those with **probes**
+(small scripts that hit the live service and record a dated finding in `probes/findings.md`), never
+with tests: a test runs against synthetic fixtures in CI and ships with the package (`tests/`), while
+a probe never runs in CI and never ships. The one crossing point is `tests/test_day_boundary.py`,
+which turns the day-boundary probe's result into a format check that a decoded grid carries PRISM's
+day definition and date label.
 
-- **A probe** asks "what does PRISM actually do?" It talks to the live service, it never runs in
-  continuous integration (CI), and it does not ship with the package. Its durable output is a
-  written, dated finding, not a pass/fail. Probes live in the top-level `probes/` directory, with
-  their findings recorded in `probes/findings.md`.
-- **A test** asks "does our code do what we intend?" It runs against synthetic fixtures with no
-  network, runs in CI on every push, and ships in the source distribution. Tests live in `tests/`.
+### Still to do
 
-The one crossing point: the day-boundary probe establishes the hours -> day conversion (which time zone?) once against station observations, and that fact then becomes a test that ensures that the delivered grid carries the day-definition used by PRISM and PRISM's own date label (`tests/test_day_boundary.py`).
-
-Note: When a probe closes a question here, we fold the answer into this
-document — a finding left only in `probes/findings.md` is a decision few users will see.
-
-**Settled (record, don't reopen):**
-- **All-PRISM** data source — no URMA or other source (the non-goals, §8).
-- **No cloud-native PRISM mirror exists**, so a grid is downloaded whole (over FTP) rather than read
-  remotely by byte-range (scale & cache, §5).
-
-**Clarified by the web-service docs (the verified-facts section, §2):** native format is **COG** (not
-BIL); the releaseDate path uses a single slash.
-
-**Resolved by the probes (folded into the body — recorded here so they are not reopened):**
-- **The 12Z day boundary** — a grid dated D is the 24 h ending 1200Z on D (window `W_12Z_end_D`),
-  established against USCRN station observations over two sweeps (21 days in March 2025, and 12 dates
-  across the seasons of 2024–2025); that window won every station-and-element case (MAE 0.4–1.6 °C,
-  correlation 0.90–1.00). Because it ends near 5–6 AM local, the value is drawn almost entirely from
-  the **previous local calendar day's** weather — a one-day offset a consumer must respect. Folded
-  into "Day boundary — established" (the verified-facts section, §2) and the `prism_day_definition`
-  attr (the data contract, §3). *Still to do:* `tests/test_day_boundary.py` — a small format check
-  that a decoded grid carries the `prism_day_definition` string and keeps PRISM's own date label
-  (the library records the boundary, it does not compute one). Build sequence, §11. Evidence:
-  probes/findings.md §1.
-- **The rate-limit rejection on the wire** — a refusal from the web service's file endpoint is **HTTP
-  200** with a `<gridname>_error_msg_<N>.txt` filename (not a `.zip`), and the cap is **two downloads
-  per Pacific-time calendar day**. This is exactly why the library never fetches files from the web
-  service — it uses the uncapped FTP/HTTPS file tree instead — so it never has to detect the refusal.
-  The finding is now context (folded into the rate-limit note, §2), not active behaviour, and the old
-  open sub-question (whether a *failed* attempt also counts) is moot for the same reason. It **must
-  not be tested deliberately** regardless. Evidence: probes/findings.md §2.
-- **The version counters** — the **gridCount service** is the authoritative update number (1–8; it
-  read 8 for every stable grid sampled across 2024–2025), and the package's
-  `PRISM_DATASET_RELEASE_NUMBER` is a *different*, sometimes-absent counter that must not be used for
-  it. Folded into the version-signal facts (the verified-facts section, §2) and the `prism_grid_count`
-  attr (the data contract, §3). Evidence: probes/findings.md §4.
-- **The releaseDate service and the provisional/stable rule** — the releaseDate service returns a
-  five-field row per date (space-delimited text, or JSON as a positional array; single date or a
-  range in one call) and is populated for old dates too. Walking it across recent months, the grid
-  count climbs like a monthly odometer to its maximum of 8 at ~6–7 months old — matching the schedule
-  PRISM states in every grid's `.xml` (8 daily versions: D+1, D+5, then ~monthly; 7 monthly). So the
-  rule is *provisional while the grid count is below the maximum, stable once it reaches it*, and the
-  boundary is the newest data date at the maximum — a **queried date, not a hardcoded six months**
-  (which would misclassify grids near the boundary). A grid-download double-check on two provisional
-  grids confirmed the package fields line up with the services, and PRISM's `.xml` also states the
-  12Z day boundary in words. Folded into the version-signal facts and the "what provisional means"
-  block (the verified-facts section, §2). Evidence: probes/findings.md §4. *Still open:* whether a
-  stable grid's release date can still advance in a future bulk reprocess is handled by the
-  release-date staleness check, not assumed away.
-- **The normals endpoint and package** — normals are **not on the web service** (the old
-  `/data/public/normals` path was retired in the Oct 2025 migration; the current web-service doc says
-  normals are FTP/website only). They come from PRISM's anonymous FTP, mirrored over HTTPS at
-  `data.prism.oregonstate.edu`, under `/normals/<region>/<res>/<variable>/<timestep>/…_avg_30y.zip`,
-  keyed by a 2020 placeholder year (daily `2020MMDD`, monthly `2020MM`, annual `2020`), at daily and
-  monthly timesteps only, with the four solar variables offered at 800m only. The package is the same
-  COG grid package as the time-series data, minus the version-service fields; `.stn.csv` rides only
-  with the monthly normal; the period lives in the `.xml` and the vintage in `PRISM_DATASET_VERSION`;
-  and `PRISM_DATASET_TYPE` is compound and cannot be used to detect a normal (the solar normals lack a
-  `normals` segment). All four solar units verified — MJ m⁻² day⁻¹ for the three radiation variables,
-  unitless (`none`) for `soltrans`. Folded into the normals blocks and solar units table (the
-  verified-facts section, §2) and the normals provenance attrs (the data contract, §3). Evidence:
-  probes/findings.md §3.
-- **FTP as the primary grid transport** — resolved 2026-08-29. The decisive test (does passive-mode
-  FTP open from a restrictive cloud egress environment?) passed: the probe connected, listed a full
-  year, and moved 270 MB, so egress does not block it. FTP delivers the byte-identical grid package
-  as the web service and reuses one control connection across many `RETR`s; the live tree serves
-  `time_series/<region>/<an|lt>/<res>/…` (dataset *before* resolution, correcting the PDF). So grids
-  now come over FTP, with the HTTPS mirror (`data.prism.oregonstate.edu`) as the fallback for files,
-  and the metadata services (`releaseDate`, `gridCount`) staying on the web service. Folded into
-  §2 (the file tree as the data source), §5 (destination directory replaces the mandatory cache), §6
-  (fetch discipline sheds the rate-limit machinery — both file paths are uncapped), and F1/F2/F5/F6/§7.
-  **This reverses the earlier "download-and-cache only" boundary; the reversal and its reasoning are
-  recorded in item 6 below and in CLAUDE.md.** Evidence: probes/findings.md §5.
-
-**Blocking TODOs** (numbered for cross-reference — of these, only items 2 and 3 are still open; item 1
-is resolved, item 4 is deferred):
-1. **Cache format — RESOLVED (2026-08-29, follows from item 6).** With FTP landed and the *mandatory*
-   cache dropped (§5), the store is the plainest thing that works: a directory of cropped grids plus a
-   `manifest.json`. The heavier options once weighed — a SQLite index, an eviction policy, size limits
-   — are **deferred, not chosen** (they are grid *management*, added only if a directory outgrows a
-   plain folder). No longer open.
-2. **Claim the PyPI name + configure pending Trusted Publishers** on PyPI *and* TestPyPI, keyed on the
-   four constants that must never change once the publisher is configured (packaging §2, §6): org
-   `goldenrod-analytics`, repo `prism-climate`, workflow `publish.yml`, environment `pypi`.
-3. **Release timing** — governed by the release policy in `packaging-handoff.md` (and the private
+1. **Claim the PyPI name and configure the pending Trusted Publishers** on PyPI *and* TestPyPI, keyed
+   on the four constants that must never change once the publisher is configured (§10, packaging §2):
+   org `goldenrod-analytics`, repo `prism-climate`, workflow `publish.yml`, environment `pypi`.
+2. **Release timing** — governed by the release policy in `packaging-handoff.md` (and the private
    `distribution-options.md`). The name is claimed with a real, minimal, tested `0.1.0`, **not** a
    placeholder squat.
-4. **Normals version selection (new — from the design review, PR #2).** F8 fetches the *current*
-   1991–2020 normals vintage. A user may want a *specific* older vintage (with the default staying the
-   most recent), a warning when a newer vintage exists, and perhaps a helper that lists available
-   versions. PRISM keeps a `prior_versions/` directory on the data mirror that we have **not** probed,
-   so pinning the scope and the API needs one more probe — of `prior_versions/`, to learn how older
-   normals are exposed. **Decided: deferred to a later release** (default stays the current vintage,
-   probe stays queued) — see the deferred-features list below.
 
-*(The main probe pass is resolved — see the "Resolved by the probes" list above. Two probes remain
-queued, both only if the matching deferred feature is taken up: the `prior_versions/` check (normals
-version selection, item 4) and the solar time-series check (the deferred-features list below).)*
+A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
+tracked in the build sequence (§11), not here.
 
-**Resolved by review (items 5 and 6):**
-5. **Output shape — RESOLVED (confirmed in review):** every output is a three-dimensional
-   `(time, y, x)` array — time, north–south, east–west — and a point series is `(time,)` (or
-   `(time, point)` for several points). The library never returns a fourth dimension; assembling any
-   higher-dimensional stack (multiple years, an ensemble, a scenario axis) is the caller's job. This
-   is the shape `gddkit` will be written to expect, so a later change here would be a breaking change
-   to the coupling between the packages — but the reviewer confirmed it, so the code is written to it.
-6. **FTP vs. HTTP for grid transport — RESOLVED (2026-08-29): FTP.** This was gated on one live check
-   — that unencrypted passive-mode FTP egress is not firewalled from the restrictive cloud environment
-   the library runs in. That probe passed (probes/findings.md §5): it connected, listed a full year,
-   and moved 270 MB, on top of the earlier workstation run that confirmed a byte-identical package and
-   200 sequential `RETR`s on one connection. So **files (grids and normals) now come from the FTP/HTTPS
-   file tree — FTP primary, the HTTPS mirror fallback — and the web service (`releaseDate`,
-   `gridCount`) is metadata-only.** The rewrite this drove: §2 makes the file tree the data source
-   (with the corrected `dataset`-before-`resolution` tree order); §5 replaces the mandatory cache with
-   a user-managed destination directory (the rate limit stops being the architectural constraint); §6
-   sheds the rate-limit and refusal machinery, since neither file path is capped; and the functional
-   requirements for fetching, subsetting, and the store (F1, F2, F5, F6) and the illustrative API
-   sketch (§7) follow.
+### Decisions on record
 
-   **Reversal recorded.** This overturns the earlier "**download-and-cache only**" boundary, which was
-   written entirely on the HTTP web service's twice-per-Pacific-day rate limit. *Why it reverses:* that
-   limit was the sole reason the cache was mandatory and re-fetching was expensive — and FTP has no
-   such per-file cap, so a miss costs latency, not a lost day. "Download-and-cache" becomes
-   "download-whole-grids-to-a-directory": still no byte-range or partial-COG reads (the file's shape
-   forecloses those, §5), but the *cache-is-correctness* framing is gone. CLAUDE.md's boundary is
-   updated in the same change to match.
+Resolved decisions, kept here as a short index — the detail lives where noted, and every probe is
+dated in `probes/findings.md`.
 
-**Deferred to a later release (decided: post-0.1, in scope eventually).** Distinct from the
-non-goals (§8, out of scope on principle) and the open decisions above (undecided): these are
-features the library would take, deliberately held out of 0.1. Each records *why* and *what it waits
-on*, so a deferral is never a bare mention.
+- **Transport, and the reversal it drove.** Files (grids and normals) come over **FTP**, with the
+  **HTTPS mirror** (`data.prism.oregonstate.edu`) as the fallback; the web service is metadata-only
+  (§2, §5, §6). This **reversed** the earlier "download-and-cache only" boundary — that boundary
+  rested entirely on the web service's rate limit, which the uncapped file tree removes — and the
+  reversal, with its reasoning, is recorded in CLAUDE.md. The gate was one live check, passive-mode
+  FTP egress from a restrictive cloud environment, which passed 2026-08-29 (findings.md §5).
+- **Store and cache format.** A user-managed destination directory plus a `manifest.json`, not a
+  mandatory cache; the heavier options (a SQLite index, eviction, size limits) are deferred, not
+  chosen (§5).
+- **Output shape.** `(time, y, x)` for a grid, `(time,)` or `(time, point)` for points — confirmed in
+  review, and the shape `gddkit` is written to (the data contract, §3).
+- **The PRISM facts the probes established** — the 12Z day boundary, the rate-limit behaviour, the
+  version signals (`gridCount` / `releaseDate` and the provisional/stable rule), and the normals
+  endpoint — are all folded into the verified-facts section (§2) and the data contract (§3). Two
+  probes remain queued, each only if its deferred feature is taken up: the `prior_versions/` check
+  (normals version selection) and the solar time-series check.
+
+### Deferred to a later release (post-0.1, in scope eventually)
+
+Distinct from the non-goals (§8, out of scope on principle) and the still-to-do items above (which we
+intend to finish for 0.1): these are features the library would take, deliberately held out of 0.1.
+Each records *why* and *what it waits on*, so a deferral is never a bare mention.
 
 | Feature | Why deferred | Waits on |
 | --- | --- | --- |
@@ -781,8 +687,9 @@ on*, so a deferral is never a bare mention.
 | Async / concurrent fetching | sync matches the serial, paced fetch discipline; parallelism is deliberately discouraged | a real concurrency need — *not* resume, which is already in 0.1 (F2, §6) |
 
 Not on this list on purpose: **resumable fetches** are already in 0.1 (F2, §6 — a re-run skips what's
-already stored and continues from the first missing date); the **FTP transport** is now resolved
-(#6 above), not deferred; and the **API shape** is finalized in the design spec, not held back.
+already stored and continues from the first missing date); the **FTP transport** is resolved (see
+Decisions on record, above), not deferred; and the **API shape** is finalized in the design spec, not
+held back.
 
 ---
 
@@ -878,8 +785,8 @@ changing which grid vintage a user reads changes their numbers with nothing in t
 ## 11. Suggested build sequence (after this doc is signed off)
 
 1. Confirm the four Trusted-Publishing constants (the repo & packaging section, §10) before claiming
-   the PyPI name (open-decisions list, §9 item 2). The transport, cache-format, and output-shape
-   decisions are already resolved (§9); all probe work, normals included, is done.
+   the PyPI name (§9, "Still to do"). The transport, cache-format, and output-shape decisions are
+   already resolved (§9, "Decisions on record"); all probe work, normals included, is done.
 2. Repo hygiene **first commit** (packaging §3): `LICENSE` (Apache-2.0), `.gitignore`, pre-commit
    hooks with secret scanning, `CHANGELOG.md` with the numerical-change policy at the top. Never
    commit client names, client data, or credentials.
