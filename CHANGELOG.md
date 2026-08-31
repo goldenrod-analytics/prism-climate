@@ -42,12 +42,12 @@ a real project. A version number, once uploaded to PyPI, can never be reused —
 - Module-level `fetch_normals` fetches 30-year normals into their own destination. A destination is
   now either time-series or normals (recorded as `kind` in the manifest); each refuses the other's
   fetch, so a normal's 2020 placeholder date can never stack onto a run of real dates.
-- `Destination.release_info()` reports the live version status of the stored grids — release date,
-  grid count, and `provisional`/`stale` flags — defaulting to the whole destination (one metadata
-  call per element, no grid download); `element` scopes it and `start`/`end` queries a raw date
-  range. `provisional_grids(…)` is the offline, manifest-only counterpart. Together they wire F4/§5
-  to the surface. (There is no separate `stale_grids`: it was `release_info` plus a filter, so use
-  `[r for r in nm.release_info() if r.stale]`.)
+- Version awareness splits along the network boundary (F4/§5): `Destination.release_info()` reads the
+  stored version metadata of the grids you hold — release date, grid count, and a `provisional` flag —
+  straight from the manifest, **no network**; `Destination.check_updates()` makes one metadata call
+  per element and returns the stored grids PRISM has re-released. So "which of my grids are
+  provisional?" is the offline filter `[r for r in nm.release_info() if r.provisional]`, and "is
+  there a newer version?" is `check_updates`. (There is no `stale_grids` or `provisional_grids`.)
 
 ### Fixed
 - `to_dataset` no longer raises on a multi-date, multi-variable combination: per-date provenance

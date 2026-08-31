@@ -610,21 +610,22 @@ ratifies the multi-date and multi-variable shapes — flagged for that on the pu
   post-0.1 list (requirements, "Deferred to a later release"). (This reverses an earlier "fail
   loudly, abort the fetch" choice, on the reasoning that a working file download should not be killed
   by a metadata blip, and that all three version fields should share one policy.)
-- **Version status is wired to the surface through one live method plus one offline shortcut.**
-  `Destination.release_info()` reports the live status of the stored grids — release date, grid count,
-  and `provisional`/`stale` flags — defaulting to the whole destination (one `releaseDate` call per
-  element, range from the manifest, results filtered to the grids actually held); `element` scopes it
-  and an explicit `start`/`end` queries a raw range (unfetched dates come back `stale=None`).
-  `provisional_grids` stays as a manifest-only, no-network method — but it answers a *different*
-  question, not a cheaper version of the same one: it reports whether the **version held on disk** is
-  provisional (from the grid count captured in the manifest at fetch time), whereas `release_info`
-  reports PRISM's **current** status. The two diverge once PRISM re-releases a grid (`stale=True`).
-  (The manifest's grid count is not read from the grid file — the package's
-  `PRISM_DATASET_RELEASE_NUMBER` is an unreliable, sometimes-absent counter, findings §0/§4 — it
-  comes from the metadata service at fetch, so `provisional_grids` reuses that captured value rather
-  than deriving it from the bytes.) An earlier build had a third method, `stale_grids`, but it was
-  `release_info` plus a comparison, so it is dropped in favour of the filter
-  `[r for r in nm.release_info() if r.stale]` (F4/§5).
+- **Version status splits along the network boundary: one offline reader, one online check.** The
+  manifest already records each grid's release date and grid count at fetch, so reporting the version
+  status of stored grids needs no network. `Destination.release_info()` reads it straight from the
+  manifest — one `ReleaseInfo` per stored grid (element, date, release date, grid count, and a
+  `provisional` flag derived from the stored count; all `None` when the metadata service was down at
+  fetch). Only comparing against PRISM's *current* state needs the network, and that is the sole job
+  of `Destination.check_updates()`, which pings `releaseDate` once per element and returns the stored
+  grids PRISM has re-released. So "what version do I hold?" is offline and always available (§5's
+  "opening a destination touches no network"), and "is there a newer one?" is the one paid call.
+  Two earlier methods fold away: `stale_grids` is `check_updates` (kept, renamed for the action), and
+  `provisional_grids` becomes the filter `[r for r in nm.release_info() if r.provisional]`, since
+  `provisional` now rides on every offline record. (The grid count is not read from the grid file —
+  the package's `PRISM_DATASET_RELEASE_NUMBER` is an unreliable, sometimes-absent counter, findings
+  §0/§4 — it comes from the metadata service at fetch and is stored, which is why the offline reader
+  can report it.) An earlier build had `release_info` itself hit the network to report live values
+  already sitting in the manifest; this removes that redundancy (F4/§5).
 - **`extract_points` honours the §3 shapes** — `(time,)` for one point, `(time, point)` for several.
 - **A non-404 4xx maps to `PermanentError`**, not `TransientError`.
 - **`fetch_datetime` is per-date, not shared.** It varies per grid (each is retrieved at its own

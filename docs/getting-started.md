@@ -242,12 +242,12 @@ University.*
 
 PRISM releases eight versions of a daily grid over about six months, then it stabilizes. A grid is
 **provisional** while its grid count is below the maximum and **stable** once it reaches it — and even
-a stable grid can be re-released by a bulk reprocess. `prism-climate` reads this from PRISM's metadata
-service, so you can check without downloading a grid.
+a stable grid can be re-released by a bulk reprocess. When you fetch a grid, `prism-climate` records
+its release date and grid count in the manifest, so you can read its version status back later
+**without any network**.
 
-`release_info()` reports the live version status of the grids you hold — one metadata call per
-element, no grid download. To see the contrast, fetch an old date and a recent one (a date about a
-week back is always still on the version climb):
+`release_info()` reports that stored status for the grids you hold. To see the contrast, fetch an old
+date and a recent one (a date about a week back is always still on the version climb):
 
 ```python
 from datetime import date, timedelta
@@ -255,25 +255,27 @@ from datetime import date, timedelta
 recent = (date.today() - timedelta(days=7)).isoformat()
 nm.fetch(element="tmin", dates=recent)      # a recent, still-provisional grid
 
-for r in nm.release_info():
+for r in nm.release_info():                 # reads the manifest — no network
     print(r)
 ```
 
 ```text
-ReleaseInfo(element='tmin', data_date='2024-05-01', release_date='2024-12-17',
-            grid_count=8, provisional=False, stale=False)
-ReleaseInfo(element='tmin', data_date='2026-08-24', release_date='2026-08-29',
-            grid_count=2, provisional=True,  stale=False)   # values current as of writing
+ReleaseInfo(element='tmin', data_date='20240501', release_date='2024-12-17',
+            grid_count=8, provisional=False)
+ReleaseInfo(element='tmin', data_date='20260824', release_date='2026-08-29',
+            grid_count=2, provisional=True)   # values current as of writing
 ```
 
 The old grid is **stable** (grid count 8, `provisional=False`); the recent one is still
-**provisional** (only version 2 of 8). `stale` is `True` when PRISM has re-released a grid since you
-fetched it — here both are `False` because we just fetched them.
+**provisional** (only version 2 of 8). "Which of my grids are provisional?" is then just a filter —
+still no network:
 
-`release_info()` with no arguments covers the whole destination. Pass `element="tmin"` to scope it,
-or `start`/`end` to ask PRISM about an explicit date range (which may include dates you have not
-fetched — those come back with `stale=None`). And `provisional_boundary` reports where the
-stable/provisional line sits today, a queried date rather than a fixed window:
+```python
+[r.data_date for r in nm.release_info() if r.provisional]   # ['20260824']
+```
+
+`provisional_boundary` reports where the stable/provisional line sits at PRISM today — a queried
+date rather than a fixed window (this one *does* ask PRISM):
 
 ```python
 pc.provisional_boundary("tmin", res="4km")   # e.g. '2026-01-31' — newer dates are provisional
@@ -281,27 +283,18 @@ pc.provisional_boundary("tmin", res="4km")   # e.g. '2026-01-31' — newer dates
 
 ## Which of my stored grids need refreshing?
 
-Because each record carries `provisional` and `stale` flags, "what should I re-fetch?" is a filter
-over `release_info()`:
+`release_info` tells you the version you *have*. To learn whether PRISM has released a **newer** one
+since you fetched, `check_updates` re-checks against the service — this is the one call here that
+touches the network:
 
 ```python
-stale = [r.data_date for r in nm.release_info() if r.stale]   # PRISM re-released these
-nm.fetch(element="tmin", dates=stale, replace=True)           # re-fetch only what changed
+stale = nm.check_updates(element="tmin")             # keys PRISM has re-released; [] if all current
+nm.fetch(element="tmin", dates=[k[3] for k in stale], replace=True)   # refresh only those
 ```
 
-There's also `provisional_grids`, which needs no network:
-
-```python
-nm.provisional_grids(element="tmin")   # [('tmin', 'us', '4km', '20260824')]
-```
-
-It answers a subtly different question, though. When you fetched a grid, PRISM's grid count for it
-was recorded in the manifest (the count comes from the metadata service, not the grid file). So
-`provisional_grids` reports **whether the version you hold on disk is a provisional one** — a fact
-about your stored bytes, fixed at fetch, answerable from the manifest with no new call.
-`release_info`, by contrast, asks PRISM for the **current** status. The two differ once PRISM
-re-releases a grid: your stored copy is still the provisional version you downloaded (`stale=True`),
-while `release_info` shows the date is now stable at PRISM.
+So the split is: `release_info()` reads what you've saved (offline, always available), and
+`check_updates()` makes one ping to see what has changed at PRISM. You only pay for the network when
+you actually ask "is there anything newer?"
 
 ## 30-year normals
 
