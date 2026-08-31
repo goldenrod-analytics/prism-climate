@@ -18,3 +18,24 @@ a real project. A version number, once uploaded to PyPI, can never be reused —
 ### Added
 - Initial repository skeleton: packaging (`pyproject.toml`), license, CI and publish workflows,
   pre-commit hooks, and contribution scaffolding.
+- First working library, built inside-out behind the test-list gate (design.md §8):
+  - `_endpoints` — FTP paths, HTTPS-mirror URLs, and metadata URLs, built from the corrected live
+    tree order (dataset before resolution); validation raises on an unknown element, region, or
+    resolution, with the specific "400m not yet served" message.
+  - `_fetch` — `FtpTransport` (one reused control connection), `fetch_mirror` (HTTPS fallback),
+    `fetch_metadata`, and releaseDate parsing; paced, identified, and retrying with backoff.
+  - `_store` — a user-managed destination directory of cropped grids plus `manifest.json`;
+    served-from-disk touches no network; staleness compares release dates.
+  - `_package` — unzip and parse a grid package, keeping ancillary files and the verbatim
+    `PRISM_DATASET_TYPE` token.
+  - `_normalize` — decode a COG to the `(time, y, x)` contract with nodata read from the raster,
+    units from a per-element map, and every provenance attribute.
+  - `_subset` — bbox crop at fetch, polygon masking on read, and nearest-cell point extraction.
+  - Public API: `fetch`, `open`, `provisional_boundary`, and the `Destination` handle.
+- A synthetic fixture-package builder (`tests/fixtures.py`) so the transform layer is tested
+  offline; **no real PRISM grid is committed**. 97 tests pass.
+
+### Changed numerics
+- First implementation: the store now decides which grid *vintage* it serves. Because that changes
+  a user's numbers with nothing in their code to show it, store-and-staleness behaviour is treated
+  as numerical semantics from this point on (per the policy above).

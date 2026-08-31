@@ -537,6 +537,34 @@ PrismClimateError
   numerics` changelog entry (the versioning policy). The pins are updated only when a change is
   intended — which is the point.
 
+**Resolved during implementation (first build):** small refinements the code forced, recorded so the
+spec and the code agree.
+- **The store lookup key is `(element, region, resolution, date)`, four fields, not the five the
+  `_store` sketch listed.** A grid's `dataset_type` cannot be known before it is fetched, so it
+  cannot be part of the key you look up "do I already have this date?" with. It stays a field on the
+  `ManifestEntry` (stored verbatim), exactly as the entry sketch already had it — so nothing is lost,
+  the redundancy is just removed.
+- **`extract_points` and `release_info` take an explicit `element`.** A destination can hold several
+  variables, so a point series or a release-date query has to say which one. The illustrative sketch
+  in requirements §7 omitted it; the code requires it.
+- **The half-cell fetch buffer is resolved in the public `fetch`, not in `_subset.bbox_of`.**
+  `bbox_of` is pure and does not know the grid's cell size, so `buffer=None` means "no buffer" there;
+  `fetch` computes half a cell from the resolution and passes it explicitly. Same result, cleaner
+  layering.
+- **The decoder self-checks the contract.** `to_dataarray` raises rather than return an array missing
+  `units` or `prism_day_definition` — the "fail loudly, never ship a non-contract array" rule (§6)
+  applied to our own output.
+
+**Open — needs a decision (flagged, not silently chosen):**
+- **How a multi-date cube carries per-date provenance.** A single grid keeps the §3 scalar
+  attributes exactly. But when several dates are stacked into one `(time, y, x)` cube, `release_date`,
+  `grid_count`, `content_sha256`, and `dataset_type` genuinely differ per date, and a scalar
+  attribute cannot hold them. The current code **promotes those to `time`-indexed coordinates** for a
+  multi-date cube (a single grid is untouched). This is lossless and natural for xarray, but it means
+  a consumer reads per-date provenance from a coordinate on a cube and from an attribute on a single
+  grid. Because this touches the `gddkit` coupling (§3 is silent on the multi-date case), it should be
+  confirmed rather than left implicit — and, once confirmed, written into the §3 contract.
+
 ---
 
 ## 8. Build order
