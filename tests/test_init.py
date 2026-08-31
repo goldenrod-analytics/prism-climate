@@ -221,6 +221,18 @@ def test_partial_present_does_not_warn_all_present(tmp_path, recwarn) -> None:
     assert not [w for w in recwarn.list if issubclass(w.category, pc.AlreadyPresentWarning)]
 
 
+def test_remove_accepts_dashed_dates(tmp_path) -> None:
+    # remove must normalize the date form to the stored token, or it silently removes nothing.
+    fake = FakeFetcher()
+    dest = pc.fetch(
+        tmp_path / "nm", element="tmin", dates="2025-05-01", geometry=AREA, _fetcher=fake
+    )
+    removed = dest.remove(dates=["2025-05-01"], elements=["tmin"])  # dashed, as a user would type
+    assert removed == [("tmin", "us", "800m", "20250501")]
+    with pytest.raises(pc.GridUnavailable):
+        dest.to_dataarray("tmin")  # gone
+
+
 def test_extract_single_point_is_time_only(tmp_path) -> None:
     # the data contract (§3): one point → (time,), not (time, point=1).
     fake = FakeFetcher()

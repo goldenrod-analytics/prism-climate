@@ -395,8 +395,13 @@ class Destination:
     def remove(
         self, *, dates: list[str] | None = None, elements: list[str] | None = None
     ) -> list[GridKey]:
-        """Prune stored grids by date and/or element. Returns what it removed."""
-        return self._store.remove(dates=dates, elements=elements)
+        """Prune stored grids by date and/or element. Returns what it removed.
+
+        Dates may be given in any accepted form (``"2024-05-01"`` or ``"20240501"``); they are
+        normalized to the stored token form before matching.
+        """
+        normalized = [_digits(d) for d in dates] if dates is not None else None
+        return self._store.remove(dates=normalized, elements=elements)
 
     def destroy(self) -> None:
         """Remove the whole destination directory."""
