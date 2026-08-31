@@ -585,8 +585,8 @@ grids = pc.fetch("~/prism/nm", element=["tmin", "tmax"],   # one variable or a l
 grids = pc.open("~/prism/nm")
 grids.geometry                                      # the area this destination covers
 grids.fetch(element="tmin", dates=["2025-05-22"])   # extend — geometry inherited, never re-passed
-stale = grids.stale_grids(element="tmin")           # which stored grids PRISM has re-released
-grids.fetch(element="tmin", dates=[k[3] for k in stale], replace=True)   # version bump
+stale = [r.data_date for r in grids.release_info(element="tmin") if r.stale]  # PRISM re-released
+grids.fetch(element="tmin", dates=stale, replace=True)                       # version bump
 
 # F3/F5 — load to the contract; masking is a load-time choice, not baked in at fetch
 da = grids.to_dataarray("tmin")                                # stored extent, no mask
@@ -715,7 +715,7 @@ Each records *why* and *what it waits on*, so a deferral is never a bare mention
 | Internal chunking / overviews | faster local clips if PRISM's COGs aren't internally tiled | a probe of the COG layout |
 | Direct shapefile (`.shp`) reading | shapely, GeoJSON paths, and geopandas duck-typing already cover geometry input | `pyogrio` as an optional extra, only if asked |
 | Async / concurrent fetching | sync matches the serial, paced fetch discipline; parallelism is deliberately discouraged | a real concurrency need — *not* resume, which is already in 0.1 (F2, §6) |
-| Repair version metadata for already-stored grids | when the release-date/grid-count service is unavailable at fetch time, 0.1 stores the grid, warns loudly, and leaves the version fields (release date, grid count, provisional cutoff) absent. A re-run skips a grid that is already on disk, so it never backfills that metadata — unlike a *missing* grid, which resumable fetch does re-fetch (F2). Filling it in today means `fetch(replace=True)`, which needlessly re-downloads the grid | a manifest-only repair pass that re-queries the metadata service for stored grids whose version fields are absent and updates the manifest with no re-download — most of the query work already exists in the staleness check (`stale_grids`) |
+| Repair version metadata for already-stored grids | when the release-date/grid-count service is unavailable at fetch time, 0.1 stores the grid, warns loudly, and leaves the version fields (release date, grid count, provisional cutoff) absent. A re-run skips a grid that is already on disk, so it never backfills that metadata — unlike a *missing* grid, which resumable fetch does re-fetch (F2). Filling it in today means `fetch(replace=True)`, which needlessly re-downloads the grid | a manifest-only repair pass that re-queries the metadata service for stored grids whose version fields are absent and updates the manifest with no re-download — most of the query work already exists in `release_info` |
 
 Not on this list on purpose: **resumable fetches** are already in 0.1 (F2, §6 — a re-run skips what's
 already stored and continues from the first missing date); the **FTP transport** is resolved (see
