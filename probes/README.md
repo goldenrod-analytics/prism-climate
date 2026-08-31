@@ -34,6 +34,16 @@ established in `findings.md`, dated, with the evidence — then fold the resolut
   retry into a rate-limit rejection**. A probe that misbehaves lands a block on the whole
   office IP address, which cuts off PRISM for everyone behind it — not just the probe.
 
+## One "probe" is a library smoke test, not a behavior probe
+
+`probe_getting_started_smoke.py` is here by *location* — it hits the live service, so it belongs in
+this directory (never CI, never shipped) — but it answers a different question from the rest. The
+others ask *what does PRISM do?* and write a finding; this one asks *does our finished library work
+end to end against live PRISM?* and walks the operations in `docs/getting-started.md`, asserting the
+results match the data contract. There is no `findings.md` entry — a clean run is the whole result.
+It stays deliberately small (a handful of 4km grids over a tiny area) and obeys the same fetch
+discipline. Run it by hand after a PRISM format change or a transport edit.
+
 ## The rate-limit probe is dangerous — treat it separately
 
 `probe_rate_limit.py` (requirements §9 #2) deliberately triggers PRISM's rate limit to learn
