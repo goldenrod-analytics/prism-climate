@@ -225,9 +225,11 @@ than defaulting.
 | `soltotal`, `solclear`, `solslope` *(normals only)* | solar radiation | MJ m⁻² day⁻¹ — verified 2026-08-27 (probes/findings.md §3) |
 | `soltrans` *(normals only)* | atmospheric (mean effective cloud) transmittance | unitless (0–1); the PRISM unit field reads `none` — verified 2026-08-27 (probes/findings.md §3) |
 
-The four solar variables exist **only** as normals (F8), and **only at 800m** — they are not offered
-at 4km. Their units, the least-documented of the set, were read from live normals downloads on
-2026-08-27 and match the values above (probes/findings.md §3).
+This library fetches the four solar variables **only** as normals (F8, at 800m) in 0.1. Two of them —
+`soltotal` and `solslope` — also appear as **AN time-series** grids, including at 4km
+(probes/findings.md §5); solar *time-series* is out of scope for 0.1 (deferred, §9). Their units, the
+least-documented of the set, were read from live normals downloads on 2026-08-27 and match the values
+above (probes/findings.md §3).
 
 **Day boundary — established.** A PRISM "day" is the 24 hours **ending at 12Z on the labeled date**,
 not local midnight (~5–6 AM Mountain). Established empirically against station observations, not
@@ -250,8 +252,10 @@ same COG grid-package `.zip`, but reached and keyed differently from the time-se
   Like the rest of the tree, **neither path is rate-limited**, but the fetch discipline still applies —
   pace, identify, serial (§6).
 - **A larger variable set** — the seven standard variables **plus four solar variables**
-  (`soltotal`, `solslope`, `solclear`, `soltrans`) that exist *only* as normals, for region `us`, and
-  **only at 800m** (the solar variables are not offered at 4km).
+  (`soltotal`, `solslope`, `solclear`, `soltrans`), for region `us` and **at 800m** (the solar
+  *normals* are 800m only). (`soltotal`/`solslope` also exist as AN time-series grids, including at
+  4km — findings §5 — but the library fetches solar only as normals in 0.1; solar time-series is
+  deferred, §9.)
 - **Keyed by a 2020 placeholder year, at daily or monthly timestep.** The period token uses 2020 as a
   stand-in year: daily `2020MMDD`, monthly `2020MM`, annual `2020`. Timesteps are **daily and monthly**
   only — there is no `annual` directory; the annual normal is the bare-year file inside the `monthly/`
@@ -728,9 +732,9 @@ is resolved, item 4 is deferred):
    normals are exposed. **Decided: deferred to a later release** (default stays the current vintage,
    probe stays queued) — see the deferred-features list below.
 
-*(The main probe pass is resolved — see the "Resolved by the probes" list above. The only probe that
-may still be needed is the `prior_versions/` check in item 4, if normals version selection is taken
-up.)*
+*(The main probe pass is resolved — see the "Resolved by the probes" list above. Two probes remain
+queued, both only if the matching deferred feature is taken up: the `prior_versions/` check (normals
+version selection, item 4) and the solar time-series check (the deferred-features list below).)*
 
 **Resolved by review (items 5 and 6):**
 5. **Output shape — RESOLVED (confirmed in review):** every output is a three-dimensional
@@ -769,6 +773,7 @@ on*, so a deferral is never a bare mention.
 | --- | --- | --- |
 | Unit conversion (°C→°F, opt-in) | keeps 0.1's "reads units, never infers" guarantee clean | a real user need; explicit, never a default, never in the §3 contract |
 | Normals version selection (older vintages) | 0.1 serves the current 1991–2020 vintage; default stays newest | a probe of the mirror's `prior_versions/` (queued) |
+| Solar time-series variables (`soltotal`, `solslope`) | 0.1 fetches solar only as normals (F8); these two exist as AN time-series grids incl. 4km (findings §5) but are unverified as a time-series product | mostly a **probe + docs update**: probe the solar time-series (which of the four variables, which resolutions, the date range, and whether `gridCount`/`releaseDate` cover them — if not, F4 needs a solar special-case), then fold the result into §2, add them to the time-series element set, and add units-map entries (the fetch/decode machinery is already variable-agnostic). Queued |
 | Remote read (open a published destination read-only from a URI) | 0.1 fetches over FTP to a local directory; opening one from object storage is a separate read path | read-only remote `open()` via `fsspec`; the library still never *writes* to a remote store (§8). Reading a bare COG by byte-range from object storage is the one deferred item that touches the (now narrowed) no-partial-reads boundary (CLAUDE.md) |
 | int16 grid storage | ~halves a multi-decade archive; irrelevant for a few days | a probe of PRISM's COG compression; opt-in only, never a default |
 | Internal chunking / overviews | faster local clips if PRISM's COGs aren't internally tiled | a probe of the COG layout |
