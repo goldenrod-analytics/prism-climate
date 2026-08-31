@@ -577,9 +577,33 @@ attrs. This is lossless and idiomatic for xarray — a consumer reads any of the
 display order, e.g. `cube["prism_release_date"]` — and it is the confirmed approach.
 
 The one caveat is that the *location* depends on shape: per-date provenance is an attribute on a
-single grid and a coordinate on a cube. Because §3 is the coupling with `gddkit` and is silent on the
-multi-date case, this needs sign-off from the `gddkit` side before it is written into the §3 contract
-— flagged for that review on the pull request. Until then, §3 documents only the single-grid form.
+single grid and a coordinate on a cube. And in a **`Dataset` of several variables**, those per-date
+coordinates are **scoped by variable name** (`tmin_prism_release_date`, `tmax_prism_release_date`),
+because a `Dataset` shares one coordinate namespace and two variables' per-date provenance differ —
+an unscoped coordinate collides on merge. So a consumer reads a variable's per-date release dates as
+`ds["tmin_prism_release_date"]`.
+
+Because §3 is the coupling with `gddkit` and is silent on the multi-date case (single grid, cube, and
+multi-variable `Dataset` alike), this whole scheme needs sign-off from the `gddkit` side before it is
+written into the §3 contract — flagged for that review on the pull request. Until then, §3 documents
+only the single-grid form.
+
+**Fixes from the first fresh-eyes review** (all now covered by tests):
+- **`release_info`'s provisional flag uses the per-timestep maximum** (7 monthly, 8 daily), via the
+  existing `_store.is_provisional`, instead of a hardcoded 8.
+- **`provisional_boundary` caps its releaseDate range to PRISM's newest available date.** PRISM
+  refuses a range that runs past the newest grid and names the last valid day in the body (§2); the
+  walk reads that and retries. The cutoff is computed **once per fetch** and now **surfaces on
+  failure** rather than being swallowed into `None` — a fetch will not silently ship a grid with a
+  missing `prism_provisional_cutoff`. (This makes a fetch depend on the metadata service being
+  reachable — a deliberate "fail loudly" choice, worth confirming in review.)
+- **Staleness is wired to the surface:** `Destination.stale_grids` compares stored release dates to
+  the live service, `provisional_grids` derives the flag from the manifest (F4/§5).
+- **`extract_points` honours the §3 shapes** — `(time,)` for one point, `(time, point)` for several.
+- **A non-404 4xx maps to `PermanentError`**, not `TransientError`.
+- **`fetch_datetime` is per-date, not shared.** It varies per grid (each is retrieved at its own
+  time), so it travels with the per-date provenance, not as a single `Dataset`-level attribute — a
+  small divergence from this section's earlier "shared facts" list.
 
 ---
 

@@ -39,7 +39,22 @@ a real project. A version number, once uploaded to PyPI, can never be reused —
 - Module-level `fetch_normals` fetches 30-year normals into their own destination. A destination is
   now either time-series or normals (recorded as `kind` in the manifest); each refuses the other's
   fetch, so a normal's 2020 placeholder date can never stack onto a run of real dates.
-- 118 tests pass.
+- `Destination.stale_grids(element=…)` reports which stored grids PRISM has re-released since they
+  were fetched (one releaseDate call, no grid download), and `provisional_grids(…)` reports which
+  stored grids are still provisional (from the manifest, no network) — wiring F4/§5 to the surface.
+
+### Fixed
+- `to_dataset` no longer raises on a multi-date, multi-variable combination: per-date provenance
+  coordinates are scoped by variable (e.g. `tmin_prism_release_date`) so they cannot collide.
+- The provisional flag from `release_info` now uses the per-timestep maximum (7 for monthly, 8 for
+  daily), so a stable monthly grid is no longer mislabeled provisional.
+- `provisional_boundary` caps its releaseDate range to PRISM's newest available date (which PRISM
+  names when it refuses a too-long range), instead of failing; and the cutoff is computed once per
+  fetch and surfaces on failure rather than being silently dropped to `None`.
+- A non-404 4xx from the mirror raises `PermanentError`, not `TransientError`.
+- `extract_points` returns `(time,)` for a single point and `(time, point)` for several, matching
+  the data contract.
+- 125 tests pass.
 
 ### Changed numerics
 - First implementation: the store now decides which grid *vintage* it serves. Because that changes
