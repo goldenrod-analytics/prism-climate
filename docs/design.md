@@ -490,8 +490,19 @@ PrismClimateError
 - Fixtures cover **both resolutions** (4km and 800m differ in size, and 800m is the native model
   output while 4km is upscaled) and **more than one variable** (units differ), so the tests exercise
   the real shape rather than a single case.
+- **A workflow (walkthrough) test at the public boundary.** Per-method unit tests answer "does each
+  method work in isolation?", called the way the *implementer* thinks — which let bugs hide in the
+  seam between the public API and a real user's sequence (a `remove` that ignored the dashed date form
+  the docs show; a `fetch` that took only one variable). `tests/test_walkthrough.py` closes that gap:
+  it walks the getting-started guide's public-API sequence the way a user types it — dashed dates,
+  element lists, chained calls, reopen/remove/destroy — asserting shapes and behaviour (not live
+  values) against the offline stand-ins. Two rules it encodes: **test the public method with its
+  documented input forms** (not the internal token form), and **exercise realistic multi-step
+  sequences**, not only isolated calls.
 - **CI runs everything here, offline.** Anything that needs the live service stays a probe, never a
-  test.
+  test. The one live counterpart to the walkthrough is `probes/probe_getting_started_smoke.py`, which
+  runs the guide's actual blocks against real PRISM and asserts the *values the guide prints*, so a
+  drift between the guide and reality fails loudly — run by hand before a release, never in CI.
 - **This section is the plan and the fixtures; the detailed list of tests for each module is still a
   conversation** held when that module is built (the primary review gate in `CLAUDE.md`).
 
