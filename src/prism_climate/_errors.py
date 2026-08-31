@@ -17,6 +17,22 @@ class ProvenanceWarning(UserWarning):
     """
 
 
+class ReplaceWarning(UserWarning):
+    """A ``replace=True`` fetch overwrote a stored grid with a *different* PRISM vintage.
+
+    The stored copy has been replaced by a newer release. This changes the numbers a later analysis
+    reads, with nothing else to show it, so the swap is warned (old release date → new).
+    """
+
+
+class AlreadyPresentWarning(UserWarning):
+    """A fetch found every requested grid already stored, so nothing was downloaded.
+
+    Not an error: this is the normal served-from-disk path. Warned so that a caller who meant to
+    refresh (but forgot ``replace=True``) notices that nothing was re-fetched.
+    """
+
+
 class PrismClimateError(Exception):
     """Base class for every error this library raises."""
 

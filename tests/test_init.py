@@ -92,7 +92,8 @@ def test_repeat_fetch_is_served_from_disk(tmp_path) -> None:
     dest = pc.fetch(
         tmp_path / "nm", element="tmin", dates=["2025-05-01"], geometry=AREA, _fetcher=fake
     )
-    dest.fetch(element="tmin", dates=["2025-05-01"])  # same date again
+    with pytest.warns(pc.AlreadyPresentWarning):
+        dest.fetch(element="tmin", dates=["2025-05-01"])  # same date again — all present
     assert fake.grid_calls == ["tmin:20250501"]  # fetched once; the re-run skipped it (F2)
 
 
@@ -163,6 +164,61 @@ def test_fetch_partial_failure_keeps_earlier_variables(tmp_path) -> None:
     assert reopened.to_dataarray("tmin").attrs["prism_element"] == "tmin"
     with pytest.raises(pc.GridUnavailable):
         reopened.to_dataarray("tmax")
+
+
+def test_replace_with_changed_vintage_warns(tmp_path) -> None:
+    # replacing a stored grid with a newer PRISM release date warns (old -> new) and overwrites.
+    dest = pc.fetch(
+        tmp_path / "nm", element="tmin", dates="2025-05-01", geometry=AREA, _fetcher=FakeFetcher()
+    )  # stored release_date 2025-05-03
+
+    class Newer(FakeFetcher):
+        def metadata(self, url: str) -> str:
+            parts = _url_parts(url)
+            element = parts[2]
+            if len(parts) >= 5 and parts[3] != parts[4]:
+                return f"2026-01-31 2026-07-31 {element} 8 https://x\n"
+            d = parts[3]
+            return f"{d[:4]}-{d[4:6]}-{d[6:8]} 2025-05-20 {element} 8 https://x"  # advanced date
+
+    dest._fetcher = Newer()
+    with pytest.warns(pc.ReplaceWarning, match="2025-05-03 -> 2025-05-20"):
+        dest.fetch(element="tmin", dates="2025-05-01", replace=True)
+    # the manifest now records the new vintage.
+    info = dest.release_info(element="tmin")
+    assert info[0].release_date == "2025-05-20"
+
+
+def test_replace_same_vintage_does_not_warn(tmp_path, recwarn) -> None:
+    # re-fetching the identical vintage (same release date) is a no-op swap — no ReplaceWarning.
+    dest = pc.fetch(
+        tmp_path / "nm", element="tmin", dates="2025-05-01", geometry=AREA, _fetcher=FakeFetcher()
+    )
+    dest._fetcher = FakeFetcher()  # still reports 2025-05-03
+    dest.fetch(element="tmin", dates="2025-05-01", replace=True)
+    assert not [w for w in recwarn.list if issubclass(w.category, pc.ReplaceWarning)]
+
+
+def test_all_present_warns_nothing_fetched(tmp_path) -> None:
+    # replace=False when every requested date is already stored: warn that nothing was fetched.
+    fake = FakeFetcher()
+    dest = pc.fetch(
+        tmp_path / "nm", element="tmin", dates="2025-05-01", geometry=AREA, _fetcher=fake
+    )
+    fake.grid_calls.clear()
+    with pytest.warns(pc.AlreadyPresentWarning, match="already present"):
+        dest.fetch(element="tmin", dates="2025-05-01")  # replace defaults to False
+    assert fake.grid_calls == []  # nothing downloaded
+
+
+def test_partial_present_does_not_warn_all_present(tmp_path, recwarn) -> None:
+    # one date stored, one new: a normal resume, not an all-present case.
+    fake = FakeFetcher()
+    dest = pc.fetch(
+        tmp_path / "nm", element="tmin", dates="2025-05-01", geometry=AREA, _fetcher=fake
+    )
+    dest.fetch(element="tmin", dates=["2025-05-01", "2025-05-02"])  # 05-01 present, 05-02 new
+    assert not [w for w in recwarn.list if issubclass(w.category, pc.AlreadyPresentWarning)]
 
 
 def test_extract_single_point_is_time_only(tmp_path) -> None:

@@ -34,12 +34,14 @@ from shapely.ops import unary_union
 from . import _endpoints
 from ._endpoints import _digits
 from ._errors import (
+    AlreadyPresentWarning,
     DateOutOfRange,
     GridUnavailable,
     MalformedPackage,
     PermanentError,
     PrismClimateError,
     ProvenanceWarning,
+    ReplaceWarning,
     TransientError,
     UnknownElement,
     UnknownRegion,
@@ -73,6 +75,8 @@ __all__ = [
     "ReleaseInfo",
     "PrismClimateError",
     "ProvenanceWarning",
+    "ReplaceWarning",
+    "AlreadyPresentWarning",
     "TransientError",
     "PermanentError",
     "DateOutOfRange",
@@ -537,8 +541,11 @@ class Destination:
         # warning fires at most once for the fetch; the cutoff is queried at most once per element.
         warned = False
         cutoffs: dict[str, str | None] = {}
+        requested = 0
+        fetched_count = 0
         for element in elements:
             for date in dates:
+                requested += 1
                 key: GridKey = (element, region, res, _digits(date))
                 if self._store.has(key) and not replace:
                     continue  # served from disk; this is also how a range resumes (F2)
@@ -555,6 +562,9 @@ class Destination:
                 record = self._release_record(element, date, res, region)
                 release_date = record.release_date if record else None
                 grid_count = record.grid_count if record else None
+                # A replace that swaps one vintage for another changes a user's numbers with nothing
+                # else to show it — warn, naming old -> new release date (§ numerical semantics).
+                self._warn_if_vintage_replaced(key, release_date)
                 # Version metadata is best-effort: the grid download succeeded, so the grid is
                 # stored even when the releaseDate/gridCount service could not be reached — a
                 # missing version field is warned loudly, never dropped silently or aborting.
@@ -575,6 +585,27 @@ class Destination:
                     provisional_cutoff=cutoff,
                     buffer=buffer,
                 )
+                fetched_count += 1
+        if requested and fetched_count == 0 and not replace:
+            warnings.warn(
+                f"all {requested} requested grids are already present; nothing was fetched. "
+                "Pass replace=True to re-download.",
+                AlreadyPresentWarning,
+                stacklevel=3,
+            )
+
+    def _warn_if_vintage_replaced(self, key: GridKey, new_release_date: str | None) -> None:
+        """Warn when a fetch is about to overwrite a stored grid with a different release date."""
+        if not self._store.has(key):
+            return
+        stored = self._store.entry(key).release_date
+        if stored and new_release_date and stored != new_release_date:
+            warnings.warn(
+                f"replacing stored {key[0]} {key[3]}: PRISM release date {stored} -> "
+                f"{new_release_date}. The stored version is overwritten.",
+                ReplaceWarning,
+                stacklevel=4,
+            )
 
     def _cutoff_best_effort(self, element: str, res: str, region: str) -> str | None:
         """The stable/provisional cutoff, or ``None`` if the metadata service can't supply it.
@@ -590,6 +621,7 @@ class Destination:
     def _do_fetch_normals(
         self, *, element: str, timestep: str, periods: list[str], res: str, replace: bool
     ) -> None:
+        fetched_count = 0
         for period in periods:
             key: GridKey = (element, self._store.region, res, _digits(period))
             if self._store.has(key) and not replace:
@@ -610,6 +642,14 @@ class Destination:
                 grid_count=None,
                 provisional_cutoff=None,
                 buffer=None,
+            )
+            fetched_count += 1
+        if periods and fetched_count == 0 and not replace:
+            warnings.warn(
+                f"all {len(periods)} requested normals are already present; nothing was fetched. "
+                "Pass replace=True to re-download.",
+                AlreadyPresentWarning,
+                stacklevel=3,
             )
 
     def _decode_crop_store(
