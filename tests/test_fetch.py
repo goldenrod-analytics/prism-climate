@@ -12,7 +12,7 @@ import ftplib
 
 import pytest
 
-from prism_climate._errors import GridUnavailable, TransientError
+from prism_climate._errors import GridUnavailable, PermanentError, TransientError
 from prism_climate._fetch import (
     FtpTransport,
     fetch_metadata,
@@ -151,6 +151,16 @@ def test_fetch_mirror_404_is_grid_unavailable() -> None:
             session=session,
             sleep=lambda _s: None,
         )
+
+
+def test_fetch_mirror_403_is_permanent() -> None:
+    # a non-404 4xx will not change on retry, so it must be permanent, not "retry-worthy".
+    session = FakeSession([FakeResponse(403)])
+    with pytest.raises(PermanentError):
+        fetch_mirror(
+            "https://data.prism.oregonstate.edu/x/a.zip", session=session, sleep=lambda _s: None
+        )
+    assert len(session.calls) == 1  # not retried
 
 
 def test_fetch_mirror_5xx_retries_then_raises_transient() -> None:

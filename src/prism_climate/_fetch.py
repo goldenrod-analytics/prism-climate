@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-from ._errors import GridUnavailable, TransientError
+from ._errors import GridUnavailable, PermanentError, TransientError
 
 #: A descriptive identity, sent as the HTTPS User-Agent and the anonymous-FTP password (§6).
 USER_AGENT = (
@@ -188,7 +188,9 @@ def parse_release_records(body: str, *, as_json: bool = False) -> list[ReleaseRe
     else:
         for line in body.splitlines():
             fields = line.split()
-            if len(fields) >= 5:
+            # a real record has five whitespace-separated fields with an integer grid count;
+            # anything else (a refusal body, a stray line) is skipped rather than parsed.
+            if len(fields) >= 5 and fields[3].isdigit():
                 records.append(_record_from_fields(fields))
     return records
 
@@ -237,7 +239,9 @@ def _http_get(
             sleep(_backoff(attempt))
             continue
         if status >= 400:
-            raise TransientError(f"unexpected HTTP {status} from {url}")
+            # a non-404 4xx (403 forbidden, 400 bad request, …) is permanent — retrying the same
+            # request will not help, so it must not be labeled retry-worthy.
+            raise PermanentError(f"HTTP {status} from {url} (not retryable)")
         return resp
 
 

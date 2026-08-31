@@ -164,6 +164,36 @@ def test_stack_time_preserves_per_date_release_dates() -> None:
     assert rel["2025-05-08"] == "2025-05-10"
 
 
+def test_to_dataset_multi_date_multi_variable_no_collision() -> None:
+    # the case that crashed: two variables, each a multi-date cube, whose per-date provenance
+    # differs. The per-date coords are variable-scoped so nothing collides on merge.
+    tmin = stack_time(
+        [
+            _decode(
+                element="tmin", date="20250501", release_date="2025-05-03", content_sha256="a" * 64
+            ),
+            _decode(
+                element="tmin", date="20250508", release_date="2025-05-10", content_sha256="b" * 64
+            ),
+        ]
+    )
+    tmax = stack_time(
+        [
+            _decode(
+                element="tmax", date="20250501", release_date="2025-05-04", content_sha256="c" * 64
+            ),
+            _decode(
+                element="tmax", date="20250508", release_date="2025-05-11", content_sha256="d" * 64
+            ),
+        ]
+    )
+    ds = to_dataset([tmin, tmax])  # must not raise
+    assert set(ds.data_vars) == {"tmin", "tmax"}
+    assert "tmin_prism_release_date" in ds.coords
+    assert "tmax_prism_release_date" in ds.coords
+    assert list(ds["tmax_prism_release_date"].values) == ["2025-05-04", "2025-05-11"]
+
+
 def test_to_dataset_partitions_shared_and_per_variable_attrs() -> None:
     tmin = _decode(element="tmin", date="20250501")
     tmax = _decode(element="tmax", date="20250501")

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -42,11 +43,18 @@ from ._errors import (
     UnknownRegion,
     UnknownResolution,
 )
-from ._fetch import DEFAULT_MIN_INTERVAL, Fetched, FtpTransport, fetch_metadata, fetch_mirror
+from ._fetch import (
+    DEFAULT_MIN_INTERVAL,
+    Fetched,
+    FtpTransport,
+    ReleaseRecord,
+    fetch_metadata,
+    fetch_mirror,
+)
 from ._fetch import parse_release_records as _parse_release_records
 from ._normalize import stack_time, to_dataarray, to_dataset
 from ._package import parse_package
-from ._store import GridKey, Store
+from ._store import GridKey, Store, is_provisional, is_stale
 from ._subset import bbox_of, crop_bbox, extract_points, mask_geometry
 
 try:
@@ -221,13 +229,42 @@ def provisional_boundary(
     """
     fetcher = _fetcher if _fetcher is not None else _LiveFetcher()
     end = today or datetime.now(UTC).date().isoformat()
-    start = (np.datetime64(end) - np.timedelta64(420, "D")).astype(str)
-    url = _endpoints.releasedate_url(element, start, res=res, region=region, date2=end)
-    records = _parse_release_records(_metadata(fetcher, url))
-    stable = [r for r in records if r.grid_count >= _endpoints_max_count(element)]
+    start = str((np.datetime64(end) - np.timedelta64(420, "D")).astype("datetime64[D]"))
+    records = _walk_release_dates(fetcher, element, res, region, start, end)
+    stable = [r for r in records if not is_provisional(r.grid_count, _timestep_of(r.data_date))]
     if not stable:
         raise GridUnavailable(f"no stable {element} grid found in releaseDate walk {start}..{end}")
     return max(r.data_date for r in stable)
+
+
+def _walk_release_dates(
+    fetcher: _Fetcher, element: str, res: str, region: str, start: str, end: str
+) -> list[ReleaseRecord]:
+    """A releaseDate range walk that caps its end to PRISM's newest available date.
+
+    PRISM refuses a range whose end runs past the newest published grid, naming the last valid day
+    in the body (``Invalid date: … / Valid day ranges for the given month are 1 to N``, §2). So we
+    ask once; if the body carries no records but names a valid end, we cap and ask again.
+    """
+    url = _endpoints.releasedate_url(element, start, res=res, region=region, date2=end)
+    body = _metadata(fetcher, url)
+    records = _parse_release_records(body)
+    if records:
+        return records
+    capped = _valid_end_from_refusal(body)
+    if capped is None:
+        return records  # a genuinely empty answer, not a cap-able refusal
+    url = _endpoints.releasedate_url(element, start, res=res, region=region, date2=capped)
+    return _parse_release_records(_metadata(fetcher, url))
+
+
+def _valid_end_from_refusal(body: str) -> str | None:
+    """Read the newest valid date from a PRISM range-refusal body, or ``None`` if it isn't one."""
+    bad = re.search(r"Invalid date:\s*(\d{6})(\d{2})", body)
+    last_day = re.search(r"Valid day ranges for the given month are\s*1\s*to\s*(\d+)", body)
+    if bad and last_day:
+        return f"{bad.group(1)}{int(last_day.group(1)):02d}"  # keep the year+month, cap the day
+    return None
 
 
 def fetch_normals(
@@ -383,13 +420,15 @@ class Destination:
         ids: Sequence[str] | None = None,
         crs: str = "EPSG:4326",
     ) -> xr.DataArray:
-        """Extract a nearest-cell series at one or more points → ``(time, point)`` (F5).
+        """Extract a nearest-cell series at points (F5).
 
-        ``element`` is required: a destination may hold several variables, so the point series must
-        say which one.
+        One point returns ``(time,)``; several return ``(time, point)`` — the shapes the data
+        contract specifies (§3). ``element`` is required: a destination may hold several variables,
+        so the point series must say which one.
         """
         da = self._load_element(element)
-        return extract_points(da, points, ids=ids, crs=crs)
+        single = len(list(points)) == 1
+        return extract_points(da, points, ids=ids, crs=crs, single=single)
 
     def release_info(self, *, element: str, start: str, end: str) -> list[ReleaseInfo]:
         """Per-date release date, grid count, and provisional flag — HTTP metadata, no download.
@@ -400,15 +439,59 @@ class Destination:
             element, start, res=self._store.resolution, region=self._store.region, date2=end
         )
         records = _parse_release_records(_metadata(self._get_fetcher(), url))
-        max_count = _endpoints_max_count(element)
         return [
             ReleaseInfo(
                 data_date=r.data_date,
                 release_date=r.release_date,
                 grid_count=r.grid_count,
-                provisional=r.grid_count < max_count,
+                # the maximum is per timestep (8 daily, 7 monthly, §2) — derived, not hardcoded.
+                provisional=is_provisional(r.grid_count, _timestep_of(r.data_date)),
             )
             for r in records
+        ]
+
+    def provisional_grids(self, *, element: str | None = None) -> list[GridKey]:
+        """Which stored grids are still provisional — derived from the manifest, no network (§5).
+
+        A grid is provisional while its stored grid count is below the maximum for its timestep
+        (8 daily / 7 monthly). Pass ``element`` to limit the check to one variable.
+        """
+        return [
+            key
+            for key in self._store.keys()
+            if (element is None or key[0] == element)
+            and is_provisional(self._store.entry(key).grid_count, _timestep_of(key[3]))
+        ]
+
+    def stale_grids(self, *, element: str) -> list[GridKey]:
+        """Which stored grids of ``element`` PRISM has re-released since they were fetched (F4/§5).
+
+        Compares each stored grid's release date against the live one from the releaseDate service —
+        one ranged call, no grid download — so a consumer can decide what to re-fetch (with
+        ``fetch(..., replace=True)``). Reading the store itself still touches no network; this call
+        does.
+        """
+        dated = sorted(
+            (
+                k
+                for k in self._store.keys()
+                if k[0] == element and self._store.entry(k).release_date
+            ),
+            key=lambda k: k[3],
+        )
+        if not dated:
+            return []
+        records = _walk_release_dates(
+            self._get_fetcher(),
+            element,
+            self._store.resolution,
+            self._store.region,
+            dated[0][3],
+            dated[-1][3],
+        )
+        live = {r.data_date.replace("-", ""): r.release_date for r in records}
+        return [
+            key for key in dated if is_stale(self._store.entry(key).release_date, live.get(key[3]))
         ]
 
     # --- internals --------------------------------------------------------------------------
@@ -424,10 +507,20 @@ class Destination:
         replace: bool,
         buffer: float | None,
     ) -> None:
+        # The stable/provisional cutoff is one query for the whole fetch, not one per grid — it does
+        # not change between grids in a run. Computed lazily, so a fully-resumed fetch (every date
+        # already on disk) makes no metadata call at all.
+        cutoff: str | None = None
+        cutoff_done = False
         for date in dates:
             key: GridKey = (element, region, res, _digits(date))
             if self._store.has(key) and not replace:
                 continue  # served from disk; this is also how a range resumes (F2)
+            if not cutoff_done:
+                cutoff = provisional_boundary(
+                    element, res=res, region=region, _fetcher=self._fetcher
+                )
+                cutoff_done = True
             ftp_url = _endpoints.ftp_grid_path(
                 element, date, res=res, region=region, dataset=dataset
             )
@@ -441,7 +534,7 @@ class Destination:
                 fetched,
                 release_date=record.release_date if record else None,
                 grid_count=record.grid_count if record else None,
-                provisional_cutoff=self._cutoff(element, res, region),
+                provisional_cutoff=cutoff,
                 buffer=buffer,
             )
 
@@ -506,9 +599,15 @@ class Destination:
         )
 
     def _load_element(self, element: str) -> xr.DataArray:
-        keys = sorted((k for k in self._store._entries if k[0] == element), key=lambda k: k[3])
+        keys = sorted((k for k in self._store.keys() if k[0] == element), key=lambda k: k[3])
         if not keys:
             raise GridUnavailable(f"no stored grids for element {element!r} in this destination")
+        resolutions = {k[2] for k in keys}
+        if len(resolutions) > 1:
+            raise PermanentError(
+                f"stored {element!r} grids span more than one resolution ({sorted(resolutions)}); "
+                "they cannot be stacked into one cube — keep one resolution per destination"
+            )
         grids = [self._decode_entry(k) for k in keys]
         return stack_time(grids)
 
@@ -537,14 +636,8 @@ class Destination:
             url = _endpoints.releasedate_url(element, date, res=res, region=region)
             records = _parse_release_records(_metadata(self._get_fetcher(), url))
         except (TransientError, GridUnavailable, ValueError):
-            return None  # version metadata is best-effort; a grid still stores without it
+            return None  # per-date release_date/grid_count is best-effort; a grid still stores
         return records[0] if records else None
-
-    def _cutoff(self, element: str, res: str, region: str) -> str | None:
-        try:
-            return provisional_boundary(element, res=res, region=region, _fetcher=self._fetcher)
-        except (TransientError, GridUnavailable, ValueError):
-            return None
 
     def _get_fetcher(self) -> _Fetcher:
         if self._fetcher is None:
@@ -559,10 +652,10 @@ def _metadata(fetcher: _Fetcher, url: str) -> str:
     return fetcher.metadata(url)
 
 
-def _endpoints_max_count(element: str) -> int:
-    # daily grids max at 8, monthly at 7 (§2); the max is a property of the queried timestep, but
-    # provisional_boundary/release_info walk daily dates, so 8 is the operative maximum here.
-    return 8
+def _timestep_of(date: str) -> str:
+    """Classify a date string by its digit count: 8 → daily, otherwise monthly (annual included)."""
+    digits = date.replace("-", "")
+    return "daily" if len(digits) == 8 else "monthly"
 
 
 def _as_date_list(dates: str | Sequence[str]) -> list[str]:

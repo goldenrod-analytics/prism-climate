@@ -29,6 +29,8 @@ from ._package import GridPackage, build_from_members
 GridKey = tuple[str, str, str, str]
 
 _MANIFEST_NAME = "manifest.json"
+#: The grid count a stable grid reaches, per timestep (§2). Daily maxes at 8, monthly at 7; annual
+#: follows the monthly progression.
 _MAX_GRID_COUNT = {"daily": 8, "monthly": 7}
 
 
@@ -121,6 +123,10 @@ class Store:
 
     def has(self, key: GridKey) -> bool:
         return key in self._entries
+
+    def keys(self) -> list[GridKey]:
+        """Every stored grid key."""
+        return list(self._entries)
 
     def entry(self, key: GridKey) -> ManifestEntry:
         return self._entries[key]

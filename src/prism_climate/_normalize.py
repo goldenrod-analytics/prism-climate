@@ -59,12 +59,13 @@ _PER_DATE_ATTRS = (
     "fetch_datetime",
 )
 # Facts shared by every variable on the same grid; lifted to the Dataset in to_dataset.
+# fetch_datetime is deliberately NOT here: it varies per grid (each is retrieved at its own time),
+# so it travels with the per-date provenance above, not as a single Dataset-level attribute.
 _SHARED_ATTRS = (
     "prism_region",
     "prism_resolution",
     "prism_day_definition",
     "prism_climate_version",
-    "fetch_datetime",
 )
 
 
@@ -161,7 +162,17 @@ def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset:
     if not grids:
         raise ValueError("to_dataset needs at least one grid")
 
-    ds = xr.Dataset({da.name: da for da in grids})
+    # On a multi-date cube, per-date provenance is a coordinate along `time`. Dataset coordinates
+    # are shared across variables, so two variables whose per-date provenance differs would collide
+    # on merge. Scope each variable's per-date coordinates by prefixing its name — nothing is lost,
+    # and a single-variable DataArray keeps the plain names. (A single-date grid carries these as
+    # scalar attributes, not coordinates, so it is unaffected.)
+    scoped = []
+    for da in grids:
+        rename = {c: f"{da.name}_{c}" for c in _PER_DATE_ATTRS if c in da.coords}
+        scoped.append(da.rename(rename) if rename else da)
+
+    ds = xr.Dataset({da.name: da for da in scoped})
     shared: dict[str, Any] = {}
     for name in _SHARED_ATTRS:
         values = {da.attrs.get(name) for da in grids}
