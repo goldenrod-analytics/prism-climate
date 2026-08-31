@@ -39,13 +39,13 @@ grids = pc.fetch(
     "~/prism/nm",
     element="tmin",
     dates=["2024-05-01", "2024-05-08", "2024-05-15"],
-    geometry=box(-107.0, 34.5, -106.0, 35.5),   # shapely object, GeoJSON path, or GeoDataFrame
+    geometry=box(-107.0, 34.5, -106.0, 35.5),  # shapely object, GeoJSON path, or GeoDataFrame
     res="800m",
 )
 
 # Load to the data contract: a (time, y, x) DataArray with units, CRS, and provenance.
-da = pc.open("~/prism/nm").to_dataarray("tmin")     # reopen anytime; no session state
-da.attrs["units"]                                    # 'degC' — always set, never inferred
+da = pc.open("~/prism/nm").to_dataarray("tmin")  # reopen anytime; no session state
+da.attrs["units"]  # 'degC' — always set, never inferred
 
 # A nearest-cell point series → (time, point).
 series = grids.extract_points([(-106.6, 35.1)], element="tmin", ids=["ABQ"])

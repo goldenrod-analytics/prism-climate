@@ -554,6 +554,18 @@ spec and the code agree.
 - **The decoder self-checks the contract.** `to_dataarray` raises rather than return an array missing
   `units` or `prism_day_definition` — the "fail loudly, never ship a non-contract array" rule (§6)
   applied to our own output.
+- **A destination is either time-series or normals, never both — reverses the §7 sketch.** The
+  sketch had `Destination.fetch_normals` add a normal into a time-series destination. That mixes two
+  things that don't belong together: a normal is keyed by a 2020 placeholder date, so it would stack
+  onto a run of real dates in `to_dataarray`, and a monthly normal token like `202005` can even
+  collide with a real monthly grid for 2020-05. So the store records a `kind` (`"time_series"` /
+  `"normals"`), a module-level `fetch_normals` creates a normals destination, and each kind refuses
+  the other's fetch. Keeping them in separate directories is cleaner than tagging every entry and
+  widening the store key.
+- **`fetch` takes a contiguous `start`/`end` range as well as `dates`.** Requirements F2 asks for
+  "a contiguous date range *or* an explicit list"; the range form is `start`/`end` (expanded at the
+  timestep the format implies), exactly one of the two forms per call. The list form (contiguous or
+  scattered) is unchanged.
 
 **How a multi-date cube carries per-date provenance — approach confirmed, contract sign-off pending.**
 A single grid keeps the §3 scalar attributes exactly. But when several dates are stacked into one

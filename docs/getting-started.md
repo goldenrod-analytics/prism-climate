@@ -58,15 +58,16 @@ grids = pc.fetch(
 )
 ```
 
-`dates` takes a single date or a list. For a contiguous stretch, build the list yourself — the store
-skips dates it already has, so a re-run resumes where it left off:
+`dates` takes a single date or a list (contiguous or scattered). For a contiguous stretch, pass
+`start`/`end` instead and the range is expanded for you. Either way the store skips dates it already
+has, so a re-run resumes where it left off:
 
 ```python
-import pandas as pd
-
-may = pd.date_range("2024-05-01", "2024-05-31").strftime("%Y-%m-%d").tolist()
-grids.fetch(element="tmin", dates=may)      # geometry is inherited, never re-passed
+grids.fetch(element="tmin", start="2024-05-16", end="2024-05-31")   # geometry is inherited
 ```
+
+The timestep follows the format: `start="2024-05-01"` expands daily, `"2024-05"` monthly, `"2024"`
+annually. Pass `dates` or `start`/`end`, never both.
 
 ## Load grids as xarray
 
@@ -137,17 +138,25 @@ provenance attributes, so a stored `provisional` flag stays meaningful later.
 
 ## 30-year normals
 
-Normals (the current 1991–2020 period) come from the same file tree. They are keyed by a **2020
-placeholder year**: a May monthly normal is `202005`, a daily one `20200501`, the annual `2020`.
+Normals (the current 1991–2020 period) come from the same file tree, keyed by a **2020 placeholder
+year**: a May monthly normal is `202005`, a daily one `20200501`, the annual `2020`. Because that
+placeholder would otherwise stack onto a run of real dates, **normals live in their own destination**
+— use the module-level `fetch_normals`, and pass one period or a list:
 
 ```python
-grids.fetch_normals(element="tmin", timestep="monthly", period="202005")
+norm = pc.fetch_normals(
+    "~/prism/nm-normals",
+    element="tmin",
+    timestep="monthly",
+    period=[f"2020{m:02d}" for m in range(1, 13)],   # all twelve monthly normals
+    geometry=area,
+)
+monthly = norm.to_dataarray("tmin")   # a (time, y, x) cube over the placeholder year
 ```
 
 A normal is a 30-year average, not a dated model run, so it carries `prism_normals_period` and
-`prism_normals_version` in place of a release date and grid count. It is stored under its 2020
-placeholder label; keep normals in a separate destination if you do not want them stacked with your
-dated grids.
+`prism_normals_version` in place of a release date and grid count. A normals destination and a
+time-series destination are kept separate: each refuses the other's fetch.
 
 ## Reopen, extend, and prune
 

@@ -33,7 +33,13 @@ a real project. A version number, once uploaded to PyPI, can never be reused —
   - `_subset` — bbox crop at fetch, polygon masking on read, and nearest-cell point extraction.
   - Public API: `fetch`, `open`, `provisional_boundary`, and the `Destination` handle.
 - A synthetic fixture-package builder (`tests/fixtures.py`) so the transform layer is tested
-  offline; **no real PRISM grid is committed**. 97 tests pass.
+  offline; **no real PRISM grid is committed**.
+- `fetch` accepts a contiguous `start`/`end` range in addition to `dates` (a single date or a
+  list) — exactly one of the two forms (F2).
+- Module-level `fetch_normals` fetches 30-year normals into their own destination. A destination is
+  now either time-series or normals (recorded as `kind` in the manifest); each refuses the other's
+  fetch, so a normal's 2020 placeholder date can never stack onto a run of real dates.
+- 118 tests pass.
 
 ### Changed numerics
 - First implementation: the store now decides which grid *vintage* it serves. Because that changes
