@@ -124,23 +124,60 @@ Group, Oregon State University, https://prism.oregonstate.edu.* You can see the 
 high country of the Sangre de Cristo and the western mountains against the warmer Rio Grande valley
 and the southern desert.
 
-## Masking and several variables
+## Masking to a boundary
 
-The stored grid is the rectangle around your area. To follow the geometry's real boundary instead,
-mask on read — this sets the cells outside the shape to `NaN` without shrinking the grid:
+The stored grid is the rectangle around your area. To follow a real boundary instead, mask on read —
+this sets the cells outside the shape to `NaN` without shrinking the grid. We fetched New Mexico's
+bounding box; here we mask to the state's actual outline (`nm_outline` is a shapely polygon, or a
+GeoJSON of the state):
 
 ```python
-da = grids.to_dataarray("tmin", mask="outside")   # NaN outside the fetch area
-da = grids.to_dataarray("tmin", geometry=lake, mask="inside")   # cut a hole
+import numpy as np
+
+tmin_nm = grids.to_dataarray("tmin", geometry=nm_outline, mask="outside")
+
+np.isfinite(grids.to_dataarray("tmin").values).sum()   # cells in the bounding box -> 19906
+np.isfinite(tmin_nm.values).sum()                       # cells inside the outline  -> 17974
 ```
 
-Several variables that share the grid come back as a `Dataset`. Fetch each element first (they are
-separate downloads), then load them together:
+![tmin masked to the New Mexico outline](img/getting-started-mask.png)
+
+The grid stays rectangular; the ~1,900 cells outside the outline — the bootheel notch and the
+south-east corner — are now `NaN`. Pass `mask="inside"` instead to cut a hole. *Data: PRISM Climate
+Group, Oregon State University.*
+
+## Several variables
+
+Variables that share the grid come back as a `Dataset`. Fetch each element first (they are separate
+downloads), then load them together:
 
 ```python
 grids.fetch(element="tmax", dates="2024-05-01")
 ds = grids.to_dataset(["tmin", "tmax"])
 ```
+
+```text
+<xarray.Dataset>
+Dimensions:      (time: 1, y: 139, x: 147)
+Coordinates:
+  * time         (time) datetime64[s] 2024-05-01
+  * x            (x) float64 -109.1 -109.0 ... -103.0 -103.0
+  * y            (y) float64 37.04 37.0 ... 31.33 31.29
+    spatial_ref  int64 0
+Data variables:
+    tmin         (time, y, x) float32 9.898 9.062 8.222 ... 14.55 14.93
+    tmax         (time, y, x) float32 25.48 25.12 24.75 ... 36.51 36.42
+Attributes:
+    prism_region:           us
+    prism_resolution:       4km
+    prism_day_definition:   24h ending 1200Z on the labeled date
+    prism_climate_version:  0.1.0
+```
+
+![PRISM tmin and tmax over New Mexico, 2024-05-01](img/getting-started-tmin-tmax.png)
+
+*PRISM tmin and tmax, New Mexico, 1 May 2024, 4km. Data: PRISM Climate Group, Oregon State
+University.*
 
 ## Extract a point time series
 
@@ -171,6 +208,30 @@ Coordinates:
 The result carries both your requested coordinate and the cell centre it snapped to. A point off the
 grid comes back as `NaN` — but so does ocean, so its id is listed in the `points_outside_grid`
 attribute to tell the two apart. (One point returns a flat `(time,)` series instead.)
+
+## Plot a time series
+
+One date is a single grid; to watch a value move through the year, fetch a range of dates and
+extract a point. The result is a `(time,)` series `xarray` plots as a line:
+
+```python
+monthly = pc.fetch("~/prism/nm-monthly", element="tmin",
+                   start="2024-01", end="2024-12", geometry=area, res="4km")
+tmin_abq = monthly.extract_points([(-106.6, 35.1)], element="tmin", ids=["ABQ"])
+
+tmin_abq.plot(marker="o")   # a (time,) series -> a line plot
+```
+
+```text
+month:  2024-01  2024-02  2024-03  ...  2024-07  2024-08  ...  2024-11  2024-12
+tmin :    -2.98    -0.40     2.39   ...    18.43    19.49   ...     0.06    -1.84   (degC)
+```
+
+![Monthly tmin at Albuquerque through 2024](img/getting-started-timeseries.png)
+
+*Nearest-cell monthly tmin at Albuquerque, 2024, from PRISM at 4km — the seasonal cycle from a
+January low near −3 °C to a midsummer high near 19 °C. Data: PRISM Climate Group, Oregon State
+University.*
 
 ## Is a grid final or still provisional?
 
@@ -261,6 +322,15 @@ A normal is a 30-year average, not a dated model run, so it carries `prism_norma
 `prism_normals_version` in place of a release date and grid count, and its `time` label is the 2020
 placeholder. A normals destination and a time-series destination are kept separate: each refuses the
 other's fetch.
+
+```python
+jan.isel(time=0).plot(cmap="viridis")
+```
+
+![PRISM 30-year normal tmin for January over New Mexico](img/getting-started-normal.png)
+
+*PRISM 30-year normal (1991–2020) tmin for January across New Mexico, 4km — the long-term average,
+colder and smoother than any single year. Data: PRISM Climate Group, Oregon State University.*
 
 ## Reopen, extend, and prune
 
