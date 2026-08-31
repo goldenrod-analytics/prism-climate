@@ -11,8 +11,8 @@ provenance to reproduce a result later — and does basic local spatial subsetti
 > through this package is subject to PRISM's own [terms of use](https://prism.oregonstate.edu/terms/),
 > including their citation requirement (see [Citing PRISM](#citing-prism) below).
 
-> **Status: pre-release / work in progress.** The repository is scaffolded; the public API below
-> is planned, not yet implemented. See
+> **Status: pre-release.** The library is implemented and tested against synthetic fixtures; it has
+> not yet had its first PyPI release. Being `0.x`, the API may still change. See
 > [`docs/requirements.md`](https://github.com/goldenrod-analytics/prism-climate/blob/main/docs/requirements.md)
 > for the full specification.
 
@@ -22,7 +22,41 @@ provenance to reproduce a result later — and does basic local spatial subsetti
 pip install prism-climate
 ```
 
-(Not yet published to PyPI.)
+Not yet published to PyPI. Until the first release, install from source:
+
+```
+pip install git+https://github.com/goldenrod-analytics/prism-climate
+```
+
+## Quickstart
+
+```python
+import prism_climate as pc
+from shapely.geometry import box
+
+# A fetch defines a destination: an area + dates, written to a directory you manage.
+grids = pc.fetch(
+    "~/prism/nm",
+    element="tmin",
+    dates=["2024-05-01", "2024-05-08", "2024-05-15"],
+    geometry=box(-107.0, 34.5, -106.0, 35.5),   # shapely object, GeoJSON path, or GeoDataFrame
+    res="800m",
+)
+
+# Load to the data contract: a (time, y, x) DataArray with units, CRS, and provenance.
+da = pc.open("~/prism/nm").to_dataarray("tmin")     # reopen anytime; no session state
+da.attrs["units"]                                    # 'degC' — always set, never inferred
+
+# A nearest-cell point series → (time, point).
+series = grids.extract_points([(-106.6, 35.1)], element="tmin", ids=["ABQ"])
+
+# Version awareness, without downloading a grid.
+info = grids.release_info(element="tmin", start="2024-05-01", end="2024-05-15")
+```
+
+A step-by-step walkthrough — masking, several variables, normals, and the version/staleness
+services — is in
+[`docs/getting-started.md`](https://github.com/goldenrod-analytics/prism-climate/blob/main/docs/getting-started.md).
 
 ## What it does
 
