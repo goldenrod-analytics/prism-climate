@@ -1,8 +1,8 @@
 # prism-climate — Requirements
 
-**Status:** Draft for review. The authoritative, standalone statement of what the library must do, grounded in the verified PRISM web-service and FTP documentation and the live services.
+**Status:** Reviewed and approved. The authoritative, standalone statement of what the library must do, grounded in the verified PRISM web-service and FTP documentation and the live services.
 **Author:** Melanie, with Claude Code.
-**Date:** 2026-08-27 (FTP transport folded in 2026-08-29).
+**Date:** 2026-08-27; FTP transport adopted and simplified through review, 2026-08-29 to 2026-08-31.
 
 **Source documents and precedence** (when they disagree, higher wins):
 1. The **live PRISM services** — the web service at `services.nacse.org` and the FTP tree at
