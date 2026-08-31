@@ -63,15 +63,12 @@ pointer to the directory on disk, not the grid data itself: you download more gr
 load arrays *out of* it (below). Naming it after the area keeps it clear when you hold more than one.
 
 `dates` takes a single date or a list (contiguous or scattered). For a contiguous stretch, pass
-`start`/`end` instead and the range is expanded for you. Either way the store skips dates it already
-has, so a re-run resumes where it left off:
-
-```python
-nm.fetch(element="tmin", start="2024-05-16", end="2024-05-31")   # geometry is inherited
-```
-
-The timestep follows the format: `start="2024-05-01"` expands daily, `"2024-05"` monthly, `"2024"`
-annually. Pass `dates` or `start`/`end`, never both.
+`start`/`end` instead and the range is expanded for you — for example
+`pc.fetch(..., start="2024-05-01", end="2024-05-31")` fetches all of May. The timestep follows the
+format: `start="2024-05-01"` expands daily, `"2024-05"` monthly, `"2024"` annually. Pass `dates` or
+`start`/`end`, never both. Either way the store skips dates it already has, so a re-run resumes where
+it left off. (We'll keep working with the single 2024-05-01 grid below; a full range appears later,
+in the time-series section.)
 
 ## Load grids as xarray
 
@@ -260,15 +257,18 @@ for r in nm.release_info():                 # reads the manifest — no network
 ```
 
 ```text
+ReleaseInfo(element='tmax', data_date='20240501', release_date='2024-12-17',
+            grid_count=8, provisional=False)
 ReleaseInfo(element='tmin', data_date='20240501', release_date='2024-12-17',
             grid_count=8, provisional=False)
 ReleaseInfo(element='tmin', data_date='20260824', release_date='2026-08-29',
             grid_count=2, provisional=True)   # values current as of writing
 ```
 
-The old grid is **stable** (grid count 8, `provisional=False`); the recent one is still
-**provisional** (only version 2 of 8). "Which of my grids are provisional?" is then just a filter —
-still no network:
+`release_info()` lists **every** grid you hold — both variables (`tmax` and `tmin` were fetched
+earlier) and every stored date; pass `element="tmin"` to scope it. The May grids are **stable** (grid
+count 8, `provisional=False`); the recent one is still **provisional** (only version 2 of 8). "Which
+of my grids are provisional?" is then just a filter — still no network:
 
 ```python
 [r.data_date for r in nm.release_info() if r.provisional]   # ['20260824']
