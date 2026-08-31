@@ -10,7 +10,7 @@ testing approach. Where the two disagree, that is a bug to fix, not a difference
 **Everything here is now settled.** The output shape `(time, y, x)` was confirmed in review — the
 normalize step and the public API are both written to it. The grid transport is **FTP** and the store
 is a user-managed **destination directory**, not a mandatory cache: the FTP egress probe passed on
-2026-08-29 (the open-decisions list in requirements, §9 item 6; probes/findings.md §5), which resolved
+2026-08-29 (requirements §9, "Decisions on record"; probes/findings.md §5), which resolved
 both the transport question and what had been the open cache-format question (the answer: a directory
 of cropped grids plus a `manifest.json`). This design is written to those.
 
@@ -516,8 +516,8 @@ PrismClimateError
 
 **Resolved (2026-08-29) — the FTP swap:**
 - **FTP transport, no mandatory cache.** Grids come over anonymous FTP; the store is a user-managed
-  destination directory, not a mandatory cache (the open-decisions list in requirements, §9 item 6,
-  and probes/findings.md §5). The twice-per-day rate limit stops driving the architecture, which is
+  destination directory, not a mandatory cache (requirements §9, "Decisions on record", and
+  probes/findings.md §5). The twice-per-day rate limit stops driving the architecture, which is
   what reshaped `_fetch`, `_store`, `_subset`, and the public API above.
 - **Store format — a directory of cropped grids plus one `manifest.json`.** This settles the
   cache-format question: with no mandatory cache there is no case for a SQLite index, so the plainest
@@ -529,7 +529,7 @@ PrismClimateError
   discourages parallelism anyway.
 
 **Resolved by review:**
-- **Output shape.** Confirmed `(time, y, x)` (requirements §9 item 5), so the code is written to it.
+- **Output shape.** Confirmed `(time, y, x)` (requirements §9, "Decisions on record"), so the code is written to it.
 
 **Decided, built later (not an open question — an approach to implement):**
 - **Pinned regression values.** *Approach:* pin a few decoded values from a fixture grid as expected
