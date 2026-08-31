@@ -555,15 +555,19 @@ spec and the code agree.
   `units` or `prism_day_definition` — the "fail loudly, never ship a non-contract array" rule (§6)
   applied to our own output.
 
-**Open — needs a decision (flagged, not silently chosen):**
-- **How a multi-date cube carries per-date provenance.** A single grid keeps the §3 scalar
-  attributes exactly. But when several dates are stacked into one `(time, y, x)` cube, `release_date`,
-  `grid_count`, `content_sha256`, and `dataset_type` genuinely differ per date, and a scalar
-  attribute cannot hold them. The current code **promotes those to `time`-indexed coordinates** for a
-  multi-date cube (a single grid is untouched). This is lossless and natural for xarray, but it means
-  a consumer reads per-date provenance from a coordinate on a cube and from an attribute on a single
-  grid. Because this touches the `gddkit` coupling (§3 is silent on the multi-date case), it should be
-  confirmed rather than left implicit — and, once confirmed, written into the §3 contract.
+**How a multi-date cube carries per-date provenance — approach confirmed, contract sign-off pending.**
+A single grid keeps the §3 scalar attributes exactly. But when several dates are stacked into one
+`(time, y, x)` cube, `release_date`, `grid_count`, `content_sha256`, and `dataset_type` genuinely
+differ per date, and a scalar attribute cannot hold them. The implemented behaviour **promotes those
+to `time`-indexed coordinates** on a multi-date cube (non-dimension coordinates that ride the `time`
+axis and stay aligned to each date under `.sel`); a single grid is untouched and keeps the scalar
+attrs. This is lossless and idiomatic for xarray — a consumer reads any of them by name regardless of
+display order, e.g. `cube["prism_release_date"]` — and it is the confirmed approach.
+
+The one caveat is that the *location* depends on shape: per-date provenance is an attribute on a
+single grid and a coordinate on a cube. Because §3 is the coupling with `gddkit` and is silent on the
+multi-date case, this needs sign-off from the `gddkit` side before it is written into the §3 contract
+— flagged for that review on the pull request. Until then, §3 documents only the single-grid form.
 
 ---
 
