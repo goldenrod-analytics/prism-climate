@@ -49,6 +49,12 @@ a real project. A version number, once uploaded to PyPI, can never be reused —
   provisional?" is the offline filter `[r for r in nm.release_info() if r.provisional]`, and "is
   there a newer version?" is `check_updates`. (There is no `stale_grids` or `provisional_grids`.)
 
+- Two re-fetch warnings: `ReplaceWarning` when `replace=True` overwrites a stored grid with a
+  different PRISM vintage (naming old → new release date, since that changes a user's numbers), and
+  `AlreadyPresentWarning` when a `replace=False` fetch finds every requested grid already stored, so
+  a caller who forgot `replace=True` isn't left thinking a refresh happened. `replace` stays an
+  explicit opt-in — no interactive prompt (a library must not block automation).
+
 ### Fixed
 - `to_dataset` no longer raises on a multi-date, multi-variable combination: per-date provenance
   coordinates are scoped by variable (e.g. `tmin_prism_release_date`) so they cannot collide.

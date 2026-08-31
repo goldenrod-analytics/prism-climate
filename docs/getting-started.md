@@ -296,6 +296,12 @@ So the split is: `release_info()` reads what you've saved (offline, always avail
 `check_updates()` makes one ping to see what has changed at PRISM. You only pay for the network when
 you actually ask "is there anything newer?"
 
+Two warnings keep re-fetching honest. `replace=True` **overwrites** the stored grid; when it swaps in
+a different PRISM vintage, `prism-climate` emits a `ReplaceWarning` naming the old and new release
+dates, because that changes your numbers. And a plain `fetch` (`replace=False`) whose dates are *all*
+already on disk emits an `AlreadyPresentWarning` — so if you meant to refresh but forgot
+`replace=True`, you're told nothing was downloaded rather than assuming it updated.
+
 ## 30-year normals
 
 Normals (the current 1991–2020 period) come from the same file tree, keyed by a **2020 placeholder
