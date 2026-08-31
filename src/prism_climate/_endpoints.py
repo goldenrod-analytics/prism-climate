@@ -90,6 +90,44 @@ def _check_normals_element(element: str) -> None:
         )
 
 
+def expand_range(start: str, end: str) -> list[str]:
+    """Expand a contiguous ``start``..``end`` range (inclusive) into a list of date tokens.
+
+    The timestep is inferred from the token shape — daily (``YYYYMMDD``), monthly (``YYYYMM``), or
+    annual (``YYYY``) — and ``start`` and ``end`` must be the same shape. Each end is validated as a
+    real, in-range PRISM date. Returns digit tokens, the form the rest of the pipeline accepts.
+    """
+    from datetime import date as _date
+    from datetime import timedelta as _timedelta
+
+    _timestep_and_token(start)  # validate calendar + range on each end
+    _timestep_and_token(end)
+    tok_s, tok_e = _digits(start), _digits(end)
+    if len(tok_s) != len(tok_e):
+        raise ValueError(f"range ends must be the same timestep; got {start!r} and {end!r}")
+    if tok_s > tok_e:  # same-length zero-padded tokens compare lexically as they do numerically
+        raise ValueError(f"range start {start!r} is after end {end!r}")
+
+    if len(tok_s) == 8:
+        d0 = _date(int(tok_s[:4]), int(tok_s[4:6]), int(tok_s[6:8]))
+        d1 = _date(int(tok_e[:4]), int(tok_e[4:6]), int(tok_e[6:8]))
+        out = []
+        while d0 <= d1:
+            out.append(d0.strftime("%Y%m%d"))
+            d0 += _timedelta(days=1)
+        return out
+    if len(tok_s) == 6:
+        cur = int(tok_s[:4]) * 12 + (int(tok_s[4:6]) - 1)
+        last = int(tok_e[:4]) * 12 + (int(tok_e[4:6]) - 1)
+        out = []
+        while cur <= last:
+            year, month = divmod(cur, 12)
+            out.append(f"{year:04d}{month + 1:02d}")
+            cur += 1
+        return out
+    return [f"{year:04d}" for year in range(int(tok_s), int(tok_e) + 1)]
+
+
 def _digits(date: str) -> str:
     """Strip dashes from a date token, leaving PRISM's ``YYYYMMDD``/``YYYYMM``/``YYYY`` form."""
     token = date.replace("-", "")

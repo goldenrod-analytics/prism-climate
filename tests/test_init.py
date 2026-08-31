@@ -16,7 +16,7 @@ from shapely.geometry import box
 import prism_climate as pc
 from prism_climate._fetch import Fetched
 
-from .fixtures import build_grid_zip
+from .fixtures import build_grid_zip, build_normals_zip
 
 # A small area inside the default fixture grid extent (west -109, north 37).
 AREA = box(-108.99, 36.85, -108.87, 36.98)
@@ -29,7 +29,18 @@ class FakeFetcher:
         self.grid_calls: list[str] = []
 
     def grid(self, *, ftp_url: str, mirror_url: str) -> Fetched:
-        base = ftp_url.rsplit("/", 1)[-1]  # prism_<el>_<region>_<restoken>_<date>.zip
+        base = ftp_url.rsplit("/", 1)[-1]
+        if base.endswith("_avg_30y.zip"):  # prism_<el>_<region>_<restoken>_<period>_avg_30y.zip
+            _, element, region, res_token, period = base.removesuffix("_avg_30y.zip").split("_", 4)
+            self.grid_calls.append(f"{element}:normal:{period}")
+            zip_bytes, filename = build_normals_zip(
+                element=element,
+                region=region,
+                res_token=res_token,
+                period_token=period,
+                timestep="monthly",
+            )
+            return Fetched(content=zip_bytes, filename=filename, source="ftp")
         _, element, region, res_token, date_zip = base.split("_", 4)
         date = date_zip.removesuffix(".zip")
         self.grid_calls.append(f"{element}:{date}")
@@ -187,3 +198,153 @@ def test_ftp_error_perm_is_not_masked_as_mirror() -> None:
             ftp_url="ftp://prism.oregonstate.edu/x/missing.zip",
             mirror_url="https://data.prism.oregonstate.edu/x/missing.zip",
         )
+
+
+# --- Fix 1: contiguous start/end range (additive to dates=) ---------------------------------
+
+
+def test_fetch_start_end_range(tmp_path) -> None:
+    fake = FakeFetcher()
+    pc.fetch(
+        tmp_path / "nm",
+        element="tmin",
+        start="2024-05-01",
+        end="2024-05-03",
+        geometry=AREA,
+        _fetcher=fake,
+    )
+    assert fake.grid_calls == ["tmin:20240501", "tmin:20240502", "tmin:20240503"]
+
+
+def test_fetch_scattered_list_still_works(tmp_path) -> None:
+    # the list form (contiguous or not) is untouched by adding start/end.
+    fake = FakeFetcher()
+    pc.fetch(
+        tmp_path / "nm",
+        element="tmin",
+        dates=["2024-05-01", "2024-05-15"],
+        geometry=AREA,
+        _fetcher=fake,
+    )
+    assert fake.grid_calls == ["tmin:20240501", "tmin:20240515"]
+
+
+def test_fetch_single_date_still_works(tmp_path) -> None:
+    fake = FakeFetcher()
+    pc.fetch(tmp_path / "nm", element="tmin", dates="2024-05-01", geometry=AREA, _fetcher=fake)
+    assert fake.grid_calls == ["tmin:20240501"]
+
+
+def test_fetch_both_dates_and_range_raises(tmp_path) -> None:
+    with pytest.raises(ValueError):
+        pc.fetch(
+            tmp_path / "nm",
+            element="tmin",
+            dates=["2024-05-01"],
+            start="2024-05-01",
+            end="2024-05-03",
+            geometry=AREA,
+            _fetcher=FakeFetcher(),
+        )
+
+
+def test_fetch_neither_dates_nor_range_raises(tmp_path) -> None:
+    with pytest.raises(ValueError):
+        pc.fetch(tmp_path / "nm", element="tmin", geometry=AREA, _fetcher=FakeFetcher())
+
+
+def test_destination_fetch_range_resumes(tmp_path) -> None:
+    fake = FakeFetcher()
+    dest = pc.fetch(
+        tmp_path / "nm", element="tmin", dates=["2024-05-01"], geometry=AREA, _fetcher=fake
+    )
+    dest.fetch(element="tmin", start="2024-05-01", end="2024-05-03")  # 05-01 already stored
+    assert fake.grid_calls == ["tmin:20240501", "tmin:20240502", "tmin:20240503"]
+
+
+# --- Fix 2: normals get their own destination -----------------------------------------------
+
+
+def test_fetch_normals_creates_normals_destination(tmp_path) -> None:
+    fake = FakeFetcher()
+    norm = pc.fetch_normals(
+        tmp_path / "norm",
+        element="tmin",
+        timestep="monthly",
+        period="202005",
+        geometry=AREA,
+        _fetcher=fake,
+    )
+    da = norm.to_dataarray("tmin")
+    assert da.attrs["prism_normals_period"] == "1991-2020"
+    assert da.attrs["prism_normals_version"] == "M5"
+    assert "prism_release_date" not in da.attrs  # the version machinery does not apply
+    assert "prism_grid_count" not in da.attrs
+
+
+def test_fetch_normals_period_list_stacks(tmp_path) -> None:
+    fake = FakeFetcher()
+    norm = pc.fetch_normals(
+        tmp_path / "norm",
+        element="tmin",
+        timestep="monthly",
+        period=["202005", "202006"],
+        geometry=AREA,
+        _fetcher=fake,
+    )
+    da = norm.to_dataarray("tmin")
+    assert da.sizes["time"] == 2
+
+
+def test_normals_destination_refuses_timeseries_fetch(tmp_path) -> None:
+    norm = pc.fetch_normals(
+        tmp_path / "norm",
+        element="tmin",
+        timestep="monthly",
+        period="202005",
+        geometry=AREA,
+        _fetcher=FakeFetcher(),
+    )
+    with pytest.raises(pc.PermanentError):
+        norm.fetch(element="tmin", dates=["2024-05-01"])
+
+
+def test_timeseries_destination_refuses_normals_fetch(tmp_path) -> None:
+    ts = pc.fetch(
+        tmp_path / "nm", element="tmin", dates=["2024-05-01"], geometry=AREA, _fetcher=FakeFetcher()
+    )
+    with pytest.raises(pc.PermanentError):
+        ts.fetch_normals(element="tmin", timestep="monthly", period="202005")
+
+
+def test_fetch_into_wrong_kind_destination_raises(tmp_path) -> None:
+    pc.fetch_normals(
+        tmp_path / "d",
+        element="tmin",
+        timestep="monthly",
+        period="202005",
+        geometry=AREA,
+        _fetcher=FakeFetcher(),
+    )
+    with pytest.raises(pc.PermanentError):
+        pc.fetch(
+            tmp_path / "d",
+            element="tmin",
+            dates=["2024-05-01"],
+            geometry=AREA,
+            _fetcher=FakeFetcher(),
+        )
+
+
+def test_open_preserves_kind(tmp_path) -> None:
+    pc.fetch_normals(
+        tmp_path / "norm",
+        element="tmin",
+        timestep="monthly",
+        period="202005",
+        geometry=AREA,
+        _fetcher=FakeFetcher(),
+    )
+    reopened = pc.open(tmp_path / "norm")
+    with pytest.raises(pc.PermanentError):
+        reopened.fetch(element="tmin", dates=["2024-05-01"])

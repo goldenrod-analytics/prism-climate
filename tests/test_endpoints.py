@@ -182,3 +182,51 @@ def test_malformed_date_raises() -> None:
         ep.ftp_grid_path("tmin", "not-a-date")
     with pytest.raises(ValueError):
         ep.ftp_grid_path("tmin", "2025-13-01")  # month 13 is not a calendar date
+
+
+# --- expand_range: contiguous date ranges ---------------------------------------------------
+
+
+def test_expand_range_daily_inclusive() -> None:
+    assert ep.expand_range("2024-05-01", "2024-05-03") == ["20240501", "20240502", "20240503"]
+
+
+def test_expand_range_daily_across_month_boundary() -> None:
+    # April has 30 days; the range must cross into May correctly.
+    assert ep.expand_range("2024-04-29", "2024-05-02") == [
+        "20240429",
+        "20240430",
+        "20240501",
+        "20240502",
+    ]
+
+
+def test_expand_range_monthly_inclusive() -> None:
+    assert ep.expand_range("2024-01", "2024-03") == ["202401", "202402", "202403"]
+
+
+def test_expand_range_monthly_across_year_boundary() -> None:
+    assert ep.expand_range("2023-11", "2024-02") == ["202311", "202312", "202401", "202402"]
+
+
+def test_expand_range_annual_inclusive() -> None:
+    assert ep.expand_range("2020", "2022") == ["2020", "2021", "2022"]
+
+
+def test_expand_range_single_element() -> None:
+    assert ep.expand_range("2024-05-01", "2024-05-01") == ["20240501"]
+
+
+def test_expand_range_mismatched_timesteps_raises() -> None:
+    with pytest.raises(ValueError, match="same timestep"):
+        ep.expand_range("2024-05-01", "2024-06")
+
+
+def test_expand_range_start_after_end_raises() -> None:
+    with pytest.raises(ValueError, match="after end"):
+        ep.expand_range("2024-05-10", "2024-05-01")
+
+
+def test_expand_range_validates_ends() -> None:
+    with pytest.raises(DateOutOfRange):
+        ep.expand_range("1980-12-30", "1981-01-02")  # start before the daily floor

@@ -56,6 +56,7 @@ except PackageNotFoundError:  # a source checkout that was never installed
 
 __all__ = [
     "fetch",
+    "fetch_normals",
     "open",
     "provisional_boundary",
     "Destination",
@@ -166,7 +167,9 @@ def fetch(
     dest: str | Path,
     *,
     element: str,
-    dates: str | Sequence[str],
+    dates: str | Sequence[str] | None = None,
+    start: str | None = None,
+    end: str | None = None,
     geometry: GeometryInput,
     res: str = "800m",
     region: str = "us",
@@ -178,16 +181,17 @@ def fetch(
     """Fetch grids into a destination directory, cropped to ``geometry``'s bounding box.
 
     A fetch defines the destination's one extent (the geometry's bbox plus ``buffer``, half a cell
-    by default); it does not mask. ``dates`` is a single date or a list. A date already present is
-    served from disk, not re-fetched, unless ``replace=True`` — which is also how a range resumes
-    after an interruption (F2, §5).
+    by default); it does not mask. Give the dates **either** as ``dates`` — a single date or a list
+    (contiguous or scattered) — **or** as a contiguous ``start``/``end`` range, but not both. A date
+    already present is served from disk, not re-fetched, unless ``replace=True`` — which is also how
+    a range resumes after an interruption (F2, §5).
     """
     geom = _resolve_geometry(geometry)
     store = _open_or_create_store(dest, region=region, resolution=res, geometry=geom)
     destination = Destination(store, fetcher=_fetcher)
     destination._do_fetch(
         element=element,
-        dates=_as_date_list(dates),
+        dates=_resolve_dates(dates, start, end),
         res=res,
         region=region,
         dataset=dataset,
@@ -226,6 +230,39 @@ def provisional_boundary(
     return max(r.data_date for r in stable)
 
 
+def fetch_normals(
+    dest: str | Path,
+    *,
+    element: str,
+    timestep: str,
+    period: str | Sequence[str],
+    geometry: GeometryInput,
+    res: str = "800m",
+    region: str = "us",
+    replace: bool = False,
+    _fetcher: _Fetcher | None = None,
+) -> Destination:
+    """Fetch 30-year normals into a normals destination, cropped to ``geometry`` (F8).
+
+    A normals destination is separate from a time-series one — a normal is keyed by a 2020
+    placeholder period (e.g. ``"202005"``), so keeping the two apart is what stops a normal from
+    being stacked onto a run of real dates. ``period`` is one token or a list (e.g. every month).
+    """
+    geom = _resolve_geometry(geometry)
+    store = _open_or_create_store(
+        dest, region=region, resolution=res, geometry=geom, kind="normals"
+    )
+    destination = Destination(store, fetcher=_fetcher)
+    destination._do_fetch_normals(
+        element=element,
+        timestep=timestep,
+        periods=[period] if isinstance(period, str) else list(period),
+        res=res,
+        replace=replace,
+    )
+    return destination
+
+
 # --- the destination handle -----------------------------------------------------------------
 
 
@@ -247,16 +284,26 @@ class Destination:
         self,
         *,
         element: str,
-        dates: str | Sequence[str],
+        dates: str | Sequence[str] | None = None,
+        start: str | None = None,
+        end: str | None = None,
         res: str | None = None,
         region: str | None = None,
         dataset: str = "an",
         replace: bool = False,
     ) -> Destination:
-        """Extend this destination with more dates. The geometry is inherited, never re-passed."""
+        """Extend this destination with more dates. The geometry is inherited, never re-passed.
+
+        Dates come as ``dates`` (a single date or a list) or a contiguous ``start``/``end`` range.
+        """
+        if self._store.kind != "time_series":
+            raise PermanentError(
+                "this destination holds normals; use fetch_normals, or a separate destination "
+                "for time-series grids"
+            )
         self._do_fetch(
             element=element,
-            dates=_as_date_list(dates),
+            dates=_resolve_dates(dates, start, end),
             res=res or self._store.resolution,
             region=region or self._store.region,
             dataset=dataset,
@@ -266,20 +313,27 @@ class Destination:
         return self
 
     def fetch_normals(
-        self, *, element: str, timestep: str, period: str, res: str | None = None
+        self,
+        *,
+        element: str,
+        timestep: str,
+        period: str | Sequence[str],
+        res: str | None = None,
+        replace: bool = False,
     ) -> Destination:
-        """Fetch a 30-year normal (F8) into this destination — same contract, from the file tree."""
-        resolution = res or self._store.resolution
-        ftp_url = _endpoints.ftp_normals_path(
-            element, period, timestep, res=resolution, region=self._store.region
-        )
-        mirror_url = _endpoints.mirror_normals_url(
-            element, period, timestep, res=resolution, region=self._store.region
-        )
-        fetched = self._fetch_bytes(ftp_url=ftp_url, mirror_url=mirror_url)
-        key: GridKey = (element, self._store.region, resolution, _digits(period))
-        self._decode_crop_store(
-            key, fetched, release_date=None, grid_count=None, provisional_cutoff=None, buffer=None
+        """Fetch one or more 30-year normals (F8) into this destination — same contract, from the
+        file tree. ``period`` is a 2020-placeholder token (e.g. ``"202005"``) or a list of them."""
+        if self._store.kind != "normals":
+            raise PermanentError(
+                "this destination holds time-series grids; fetch normals into a separate "
+                "destination (pc.fetch_normals)"
+            )
+        self._do_fetch_normals(
+            element=element,
+            timestep=timestep,
+            periods=[period] if isinstance(period, str) else list(period),
+            res=res or self._store.resolution,
+            replace=replace,
         )
         return self
 
@@ -391,6 +445,31 @@ class Destination:
                 buffer=buffer,
             )
 
+    def _do_fetch_normals(
+        self, *, element: str, timestep: str, periods: list[str], res: str, replace: bool
+    ) -> None:
+        for period in periods:
+            key: GridKey = (element, self._store.region, res, _digits(period))
+            if self._store.has(key) and not replace:
+                continue  # served from disk; resumes like a time-series range
+            ftp_url = _endpoints.ftp_normals_path(
+                element, period, timestep, res=res, region=self._store.region
+            )
+            mirror_url = _endpoints.mirror_normals_url(
+                element, period, timestep, res=res, region=self._store.region
+            )
+            fetched = self._fetch_bytes(ftp_url=ftp_url, mirror_url=mirror_url)
+            # normals carry no release date / grid count / cutoff — the variant is set by _normalize
+            # from the _avg_30y filename.
+            self._decode_crop_store(
+                key,
+                fetched,
+                release_date=None,
+                grid_count=None,
+                provisional_cutoff=None,
+                buffer=None,
+            )
+
     def _decode_crop_store(
         self,
         key: GridKey,
@@ -492,6 +571,24 @@ def _as_date_list(dates: str | Sequence[str]) -> list[str]:
     return list(dates)
 
 
+def _resolve_dates(
+    dates: str | Sequence[str] | None, start: str | None, end: str | None
+) -> list[str]:
+    """Turn the caller's date arguments into a list. Exactly one of ``dates`` or ``start``/``end``.
+
+    ``dates`` accepts a single date or a list (contiguous or scattered); ``start``/``end`` is a
+    contiguous range expanded at the timestep their format implies.
+    """
+    has_range = start is not None or end is not None
+    if dates is not None and has_range:
+        raise ValueError("pass either dates= or start=/end=, not both")
+    if dates is not None:
+        return _as_date_list(dates)
+    if start is not None and end is not None:
+        return _endpoints.expand_range(start, end)
+    raise ValueError("pass dates= (a date or list) or a start=/end= range")
+
+
 def _resolve_geometry(geometry: GeometryInput) -> BaseGeometry:
     """Accept a shapely object, a sequence of them, a GeoJSON path, or a GeoDataFrame duck-type."""
     if isinstance(geometry, BaseGeometry):
@@ -518,12 +615,25 @@ def _geometry_from_geojson(path: Path) -> BaseGeometry:
 
 
 def _open_or_create_store(
-    dest: str | Path, *, region: str, resolution: str, geometry: BaseGeometry
+    dest: str | Path,
+    *,
+    region: str,
+    resolution: str,
+    geometry: BaseGeometry,
+    kind: str = "time_series",
 ) -> Store:
     path = Path(dest)
     if (path / "manifest.json").exists():
-        return Store.open(path)  # geometry inherited; the passed one is ignored on an extend
-    return Store.create(path, region=region, resolution=resolution, geometry=mapping(geometry))
+        store = Store.open(path)  # geometry inherited; the passed one is ignored on an extend
+        if store.kind != kind:
+            raise PermanentError(
+                f"destination at {path} holds {store.kind!r} grids, not {kind!r}; "
+                "use a separate destination for each kind"
+            )
+        return store
+    return Store.create(
+        path, region=region, resolution=resolution, geometry=mapping(geometry), kind=kind
+    )
 
 
 def _check_within_extent(geometry: BaseGeometry, extent: BaseGeometry) -> None:

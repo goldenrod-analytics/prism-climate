@@ -55,10 +55,12 @@ class Store:
         resolution: str,
         geometry: dict[str, Any],
         entries: dict[GridKey, ManifestEntry],
+        kind: str = "time_series",
     ) -> None:
         self.path = Path(path)
         self.region = region
         self.resolution = resolution
+        self.kind = kind  # "time_series" or "normals" — a destination holds one, never both
         self._geometry = geometry
         self._entries = entries
 
@@ -66,12 +68,20 @@ class Store:
 
     @classmethod
     def create(
-        cls, path: str | Path, *, region: str, resolution: str, geometry: dict[str, Any]
+        cls,
+        path: str | Path,
+        *,
+        region: str,
+        resolution: str,
+        geometry: dict[str, Any],
+        kind: str = "time_series",
     ) -> Store:
         """Initialise a new destination directory with one extent, fixed here (F5)."""
         p = Path(path)
         p.mkdir(parents=True, exist_ok=True)
-        store = cls(p, region=region, resolution=resolution, geometry=geometry, entries={})
+        store = cls(
+            p, region=region, resolution=resolution, geometry=geometry, entries={}, kind=kind
+        )
         store._save()
         return store
 
@@ -99,6 +109,7 @@ class Store:
             resolution=manifest["resolution"],
             geometry=manifest["geometry"],
             entries=entries,
+            kind=manifest.get("kind", "time_series"),
         )
 
     # --- reads ------------------------------------------------------------------------------
@@ -185,6 +196,7 @@ class Store:
         manifest = {
             "region": self.region,
             "resolution": self.resolution,
+            "kind": self.kind,
             "geometry": self._geometry,
             "entries": [
                 {"key": list(key), **asdict(entry)} for key, entry in self._entries.items()
