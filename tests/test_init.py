@@ -119,6 +119,50 @@ def test_to_dataset_two_elements(tmp_path) -> None:
     assert ds.attrs["prism_region"] == "us"
 
 
+def test_fetch_element_list_downloads_each(tmp_path) -> None:
+    # a multi-variable fetch is several downloads in one call, one file per variable.
+    fake = FakeFetcher()
+    dest = pc.fetch(
+        tmp_path / "nm", element=["tmin", "tmax"], dates="2025-05-01", geometry=AREA, _fetcher=fake
+    )
+    assert set(fake.grid_calls) == {"tmin:20250501", "tmax:20250501"}
+    ds = dest.to_dataset(["tmin", "tmax"])
+    assert set(ds.data_vars) == {"tmin", "tmax"}
+
+
+def test_destination_fetch_element_list_extends(tmp_path) -> None:
+    fake = FakeFetcher()
+    dest = pc.fetch(
+        tmp_path / "nm", element="tmin", dates="2025-05-01", geometry=AREA, _fetcher=fake
+    )
+    dest.fetch(element=["tmax", "tmean"], dates="2025-05-01")
+    assert set(fake.grid_calls) == {"tmin:20250501", "tmax:20250501", "tmean:20250501"}
+
+
+def test_fetch_partial_failure_keeps_earlier_variables(tmp_path) -> None:
+    # if one variable's download fails, the ones already fetched stay on disk and the call raises
+    # naming the failure — never a silently partial destination (design §7).
+    class FailOnTmax(FakeFetcher):
+        def grid(self, *, ftp_url: str, mirror_url: str):
+            if "_tmax_" in ftp_url:
+                raise pc.GridUnavailable("no tmax grid for this date")
+            return super().grid(ftp_url=ftp_url, mirror_url=mirror_url)
+
+    with pytest.raises(pc.GridUnavailable):
+        pc.fetch(
+            tmp_path / "nm",
+            element=["tmin", "tmax"],
+            dates="2025-05-01",
+            geometry=AREA,
+            _fetcher=FailOnTmax(),
+        )
+    # tmin (fetched before tmax failed) is on disk; reopening finds it, and tmax is absent.
+    reopened = pc.open(tmp_path / "nm")
+    assert reopened.to_dataarray("tmin").attrs["prism_element"] == "tmin"
+    with pytest.raises(pc.GridUnavailable):
+        reopened.to_dataarray("tmax")
+
+
 def test_extract_single_point_is_time_only(tmp_path) -> None:
     # the data contract (§3): one point → (time,), not (time, point=1).
     fake = FakeFetcher()

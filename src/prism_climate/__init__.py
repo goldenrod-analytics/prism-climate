@@ -177,7 +177,7 @@ class _LiveFetcher:
 def fetch(
     dest: str | Path,
     *,
-    element: str,
+    element: str | Sequence[str],
     dates: str | Sequence[str] | None = None,
     start: str | None = None,
     end: str | None = None,
@@ -193,15 +193,17 @@ def fetch(
 
     A fetch defines the destination's one extent (the geometry's bbox plus ``buffer``, half a cell
     by default); it does not mask. Give the dates **either** as ``dates`` — a single date or a list
-    (contiguous or scattered) — **or** as a contiguous ``start``/``end`` range, but not both. A date
-    already present is served from disk, not re-fetched, unless ``replace=True`` — which is also how
-    a range resumes after an interruption (F2, §5).
+    (contiguous or scattered) — **or** as a contiguous ``start``/``end`` range, but not both.
+    ``element`` is one variable or a list; each variable is a separate download (PRISM serves one
+    per file), stored as it succeeds, so a mid-fetch failure never loses the variables already on
+    disk. A date already present is served from disk, not re-fetched, unless ``replace=True`` —
+    which is also how a range resumes after an interruption (F2, §5).
     """
     geom = _resolve_geometry(geometry)
     store = _open_or_create_store(dest, region=region, resolution=res, geometry=geom)
     destination = Destination(store, fetcher=_fetcher)
     destination._do_fetch(
-        element=element,
+        elements=_as_element_list(element),
         dates=_resolve_dates(dates, start, end),
         res=res,
         region=region,
@@ -323,7 +325,7 @@ class Destination:
     def fetch(
         self,
         *,
-        element: str,
+        element: str | Sequence[str],
         dates: str | Sequence[str] | None = None,
         start: str | None = None,
         end: str | None = None,
@@ -332,9 +334,10 @@ class Destination:
         dataset: str = "an",
         replace: bool = False,
     ) -> Destination:
-        """Extend this destination with more dates. The geometry is inherited, never re-passed.
+        """Extend this destination with more grids. The geometry is inherited, never re-passed.
 
-        Dates come as ``dates`` (a single date or a list) or a contiguous ``start``/``end`` range.
+        ``element`` is one variable or a list; dates come as ``dates`` (a single date or a list) or
+        a contiguous ``start``/``end`` range.
         """
         if self._store.kind != "time_series":
             raise PermanentError(
@@ -342,7 +345,7 @@ class Destination:
                 "for time-series grids"
             )
         self._do_fetch(
-            element=element,
+            elements=_as_element_list(element),
             dates=_resolve_dates(dates, start, end),
             res=res or self._store.resolution,
             region=region or self._store.region,
@@ -502,7 +505,7 @@ class Destination:
     def _do_fetch(
         self,
         *,
-        element: str,
+        elements: list[str],
         dates: list[str],
         res: str,
         region: str,
@@ -510,49 +513,50 @@ class Destination:
         replace: bool,
         buffer: float | None,
     ) -> None:
-        # The stable/provisional cutoff is one query for the whole fetch, not one per grid — it does
-        # not change between grids in a run. Computed lazily, so a fully-resumed fetch (every date
-        # already on disk) makes no metadata call at all.
-        cutoff: str | None = None
-        cutoff_done = False
-        warned = False  # the metadata-unavailable warning fires at most once per fetch
-        for date in dates:
-            key: GridKey = (element, region, res, _digits(date))
-            if self._store.has(key) and not replace:
-                continue  # served from disk; this is also how a range resumes (F2)
-            if not cutoff_done:
-                cutoff = self._cutoff_best_effort(element, res, region)
-                cutoff_done = True
-            ftp_url = _endpoints.ftp_grid_path(
-                element, date, res=res, region=region, dataset=dataset
-            )
-            mirror_url = _endpoints.mirror_grid_url(
-                element, date, res=res, region=region, dataset=dataset
-            )
-            fetched = self._fetch_bytes(ftp_url=ftp_url, mirror_url=mirror_url)
-            record = self._release_record(element, date, res, region)
-            release_date = record.release_date if record else None
-            grid_count = record.grid_count if record else None
-            # Version metadata is best-effort: the grid download succeeded, so the grid is stored
-            # even when the releaseDate/gridCount service could not be reached — but a missing
-            # version field is warned loudly, never dropped silently, and never aborts the download.
-            if not warned and (cutoff is None or release_date is None or grid_count is None):
-                warnings.warn(
-                    f"stored {element} grids without complete version provenance (release date, "
-                    "grid count, and/or provisional cutoff): PRISM's metadata service was "
-                    "unavailable. Re-run when it is reachable to fill these in.",
-                    ProvenanceWarning,
-                    stacklevel=3,
+        # Several variables are several downloads (PRISM serves one per file). Each grid is stored
+        # as it succeeds, so a mid-fetch failure leaves the earlier variables/dates on disk rather
+        # than losing them or returning a partial result (design §7). The metadata-unavailable
+        # warning fires at most once for the fetch; the cutoff is queried at most once per element.
+        warned = False
+        cutoffs: dict[str, str | None] = {}
+        for element in elements:
+            for date in dates:
+                key: GridKey = (element, region, res, _digits(date))
+                if self._store.has(key) and not replace:
+                    continue  # served from disk; this is also how a range resumes (F2)
+                if element not in cutoffs:
+                    cutoffs[element] = self._cutoff_best_effort(element, res, region)
+                cutoff = cutoffs[element]
+                ftp_url = _endpoints.ftp_grid_path(
+                    element, date, res=res, region=region, dataset=dataset
                 )
-                warned = True
-            self._decode_crop_store(
-                key,
-                fetched,
-                release_date=release_date,
-                grid_count=grid_count,
-                provisional_cutoff=cutoff,
-                buffer=buffer,
-            )
+                mirror_url = _endpoints.mirror_grid_url(
+                    element, date, res=res, region=region, dataset=dataset
+                )
+                fetched = self._fetch_bytes(ftp_url=ftp_url, mirror_url=mirror_url)
+                record = self._release_record(element, date, res, region)
+                release_date = record.release_date if record else None
+                grid_count = record.grid_count if record else None
+                # Version metadata is best-effort: the grid download succeeded, so the grid is
+                # stored even when the releaseDate/gridCount service could not be reached — a
+                # missing version field is warned loudly, never dropped silently or aborting.
+                if not warned and (cutoff is None or release_date is None or grid_count is None):
+                    warnings.warn(
+                        "stored grids without complete version provenance (release date, grid "
+                        "count, and/or provisional cutoff): PRISM's metadata service was "
+                        "unavailable. Re-run when it is reachable to fill these in.",
+                        ProvenanceWarning,
+                        stacklevel=3,
+                    )
+                    warned = True
+                self._decode_crop_store(
+                    key,
+                    fetched,
+                    release_date=release_date,
+                    grid_count=grid_count,
+                    provisional_cutoff=cutoff,
+                    buffer=buffer,
+                )
 
     def _cutoff_best_effort(self, element: str, res: str, region: str) -> str | None:
         """The stable/provisional cutoff, or ``None`` if the metadata service can't supply it.
@@ -689,6 +693,15 @@ def _as_date_list(dates: str | Sequence[str]) -> list[str]:
     if isinstance(dates, str):
         return [dates]
     return list(dates)
+
+
+def _as_element_list(element: str | Sequence[str]) -> list[str]:
+    if isinstance(element, str):
+        return [element]
+    elements = list(element)
+    if not elements:
+        raise ValueError("element must name at least one variable")
+    return elements
 
 
 def _resolve_dates(
