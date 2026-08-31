@@ -577,15 +577,16 @@ import prism_climate as pc
 
 # F1/F2 — a fetch defines a destination: an area (geometry) + dates, written to a directory.
 # Grids come over FTP; the destination's extent is the geometry's bounding box (+ buffer), fixed here.
-grids = pc.fetch("~/prism/nm", element="tmin",
+grids = pc.fetch("~/prism/nm", element=["tmin", "tmax"],   # one variable or a list; each a download
                  dates=["2025-05-01", "2025-05-08", "2025-05-15"],   # a list, or start=/end=
                  geometry=nm_counties, res="800m", region="us")
 
 # Re-open an existing destination later — no session state; the manifest is the source of truth.
 grids = pc.open("~/prism/nm")
-grids.geometry                             # the area this destination covers
-grids.fetch(dates=["2025-05-22"])          # extend — geometry inherited, never re-passed
-grids.fetch(dates=stale, replace=True)     # version bump: re-fetch grids PRISM has re-released
+grids.geometry                                      # the area this destination covers
+grids.fetch(element="tmin", dates=["2025-05-22"])   # extend — geometry inherited, never re-passed
+stale = grids.stale_grids(element="tmin")           # which stored grids PRISM has re-released
+grids.fetch(element="tmin", dates=[k[3] for k in stale], replace=True)   # version bump
 
 # F3/F5 — load to the contract; masking is a load-time choice, not baked in at fetch
 da = grids.to_dataarray("tmin")                                # stored extent, no mask
@@ -594,7 +595,7 @@ da = grids.to_dataarray("tmin", geometry=lake, mask="inside")  # mask a hole out
 ds = grids.to_dataset(["tmin", "tmax"])                        # several variables → Dataset
 
 # F5 — point extraction: one or more points → (time, point), nearest cell, CRS handled
-series = grids.extract_points(points=[abq, las], ids=["ABQ", "LAS"], crs="EPSG:4326")
+series = grids.extract_points([abq, las], element="tmin", ids=["ABQ", "LAS"], crs="EPSG:4326")
 
 # F4 — version awareness, HTTP metadata only, no grid download
 info     = grids.release_info(start="2025-04-01", end="2025-05-01")   # per-date release_date, grid_count

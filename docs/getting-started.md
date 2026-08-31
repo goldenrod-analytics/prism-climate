@@ -148,11 +148,12 @@ Group, Oregon State University.*
 
 ## Several variables
 
-Variables that share the grid come back as a `Dataset`. Fetch each element first (they are separate
-downloads), then load them together:
+To work with more than one variable, fetch them together — `element` takes a list. Each variable is
+a separate download (PRISM serves one per file), but that is one call, and each grid is stored as it
+lands. Then `to_dataset` combines the stored variables into one `Dataset`:
 
 ```python
-grids.fetch(element="tmax", dates="2024-05-01")
+grids.fetch(element=["tmin", "tmax"], dates="2024-05-01")   # two downloads, one call
 ds = grids.to_dataset(["tmin", "tmax"])
 ```
 

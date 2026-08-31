@@ -334,17 +334,17 @@ GeometryInput = BaseGeometry | Sequence[BaseGeometry] | str | Path | GeoDataFram
 PointInput    = tuple[float, float] | Point
 MaskMode      = Literal["outside", "inside"] | None
 
-def fetch(dest: str | Path, *, element: str, dates: str | Sequence[str],
+def fetch(dest: str | Path, *, element: str | Sequence[str], dates: str | Sequence[str],
           geometry: GeometryInput, res: str = "800m", region: str = "us",
           dataset: str = "an", buffer: float | None = None,
-          replace: bool = False) -> "Destination": ...
+          replace: bool = False) -> "Destination": ...   # element: one variable or a list
 def open(dest: str | Path) -> "Destination": ...      # read the manifest for a local destination directory
 def provisional_boundary(element: str, *, res: str = "800m", region: str = "us") -> str: ...
 
 class Destination:
     geometry: BaseGeometry                            # what this destination covers (from the manifest)
 
-    def fetch(self, *, element: str, dates: str | Sequence[str],
+    def fetch(self, *, element: str | Sequence[str], dates: str | Sequence[str],
               replace: bool = False) -> "Destination": ...        # extend; geometry inherited
     def fetch_normals(self, *, element: str, timestep: str, period: str) -> "Destination": ...
 
@@ -554,6 +554,13 @@ spec and the code agree.
 - **The decoder self-checks the contract.** `to_dataarray` raises rather than return an array missing
   `units` or `prism_day_definition` — the "fail loudly, never ship a non-contract array" rule (§6)
   applied to our own output.
+- **`fetch` accepts several variables in one call — `element` may be a list.** This honours the
+  "Single vs multiple variables" decision above, consequence (b): a multi-variable fetch is several
+  downloads (PRISM serves one variable per file), each **stored as it succeeds**, so a mid-fetch
+  failure leaves the variables already fetched on disk and raises naming the one that failed — never
+  a silently partial destination. (The first build shipped `element` as a single string and had this
+  only on the *read* side via `to_dataset`, which combines already-stored variables; that left the
+  multi-variable *fetch* the decision calls for unbuilt. This closes that gap.)
 - **A destination is either time-series or normals, never both — reverses the §7 sketch.** The
   sketch had `Destination.fetch_normals` add a normal into a time-series destination. That mixes two
   things that don't belong together: a normal is keyed by a 2020 placeholder date, so it would stack

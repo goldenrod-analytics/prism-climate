@@ -36,6 +36,9 @@ a real project. A version number, once uploaded to PyPI, can never be reused —
   offline; **no real PRISM grid is committed**.
 - `fetch` accepts a contiguous `start`/`end` range in addition to `dates` (a single date or a
   list) — exactly one of the two forms (F2).
+- `fetch` accepts several variables in one call — `element` may be a list (e.g.
+  `element=["tmin", "tmax"]`). Each variable is a separate download, stored as it succeeds, so a
+  mid-fetch failure never loses the variables already on disk (design §7).
 - Module-level `fetch_normals` fetches 30-year normals into their own destination. A destination is
   now either time-series or normals (recorded as `kind` in the manifest); each refuses the other's
   fetch, so a normal's 2020 placeholder date can never stack onto a run of real dates.
