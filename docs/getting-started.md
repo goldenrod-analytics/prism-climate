@@ -129,16 +129,25 @@ and the southern desert.
 
 The stored grid is the rectangle around your area. To follow a real boundary instead, mask on read —
 this sets the cells outside the shape to `NaN` without shrinking the grid. We fetched New Mexico's
-bounding box; here we mask to the state's actual outline (`nm_outline` is a shapely polygon, or a
-GeoJSON of the state):
+bounding box; here we mask to the state's outline. In practice you'd load a real boundary (a state
+GeoJSON, or a `geopandas` geometry); to keep this snippet self-contained, `nm_outline` below is a
+simplified New Mexico outline — the bounding box with the south-west bootheel and the south-east
+corner cut out:
 
 ```python
 import numpy as np
+from shapely.geometry import Polygon
+
+nm_outline = Polygon([
+    (-109.05, 37.00), (-103.00, 37.00), (-103.00, 32.00),   # top and east edges
+    (-106.62, 32.00), (-106.62, 31.78), (-108.21, 31.78),   # the south-east corner step
+    (-108.21, 31.33), (-109.05, 31.33),                     # the bootheel
+])
 
 tmin_nm = nm.to_dataarray("tmin", geometry=nm_outline, mask="outside")
 
 np.isfinite(nm.to_dataarray("tmin").values).sum()   # cells in the bounding box -> 19906
-np.isfinite(tmin_nm.values).sum()                       # cells inside the outline  -> 17974
+np.isfinite(tmin_nm.values).sum()                   # cells inside the outline  -> 17974
 ```
 
 ![tmin masked to the New Mexico outline](img/getting-started-mask.png)
