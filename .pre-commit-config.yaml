@@ -2,12 +2,15 @@
 # Secret scanning here is a hook, not a discipline — the repo is public and history is permanent.
 # Pinned revs below are a starting point; bump them with `pre-commit autoupdate`.
 repos:
+  # Keep this rev in step with the ruff in pyproject's dev group and CI (currently 0.16.5). A stale
+  # pin diverges from CI: the local hook and `uv run ruff format --check .` disagree (e.g. on
+  # markdown code blocks and deprecated lint rules), so a commit passes here but fails CI lint.
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.6.9
+    rev: v0.16.5
     hooks:
       - id: ruff          # lint (auto-fixes what it safely can)
         args: [--fix]
-      - id: ruff-format   # format
+      - id: ruff-format   # format (also formats Python code blocks in .md, as CI does)
 
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.21.1
