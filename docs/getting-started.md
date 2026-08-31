@@ -37,10 +37,10 @@ Everything else reads from the handle that fetch returns.
   bandwidth and disk, not by any rate limit. Pick the resolution deliberately: an 800m grid is about
   25 times the size of a 4km grid.
 
-## Fetch a few grids
+## Fetch a grid
 
-Give `fetch` a destination directory, an element, some dates, and a geometry. The geometry can be a
-`shapely` object, a path to a GeoJSON file, or a GeoDataFrame.
+Give `fetch` a destination directory, an element, one or more dates, and a geometry. The geometry
+can be a `shapely` object, a path to a GeoJSON file, or a GeoDataFrame.
 
 ```python
 import prism_climate as pc
