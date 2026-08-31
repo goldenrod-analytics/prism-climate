@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -38,6 +39,7 @@ from ._errors import (
     MalformedPackage,
     PermanentError,
     PrismClimateError,
+    ProvenanceWarning,
     TransientError,
     UnknownElement,
     UnknownRegion,
@@ -70,6 +72,7 @@ __all__ = [
     "Destination",
     "ReleaseInfo",
     "PrismClimateError",
+    "ProvenanceWarning",
     "TransientError",
     "PermanentError",
     "DateOutOfRange",
@@ -512,14 +515,13 @@ class Destination:
         # already on disk) makes no metadata call at all.
         cutoff: str | None = None
         cutoff_done = False
+        warned = False  # the metadata-unavailable warning fires at most once per fetch
         for date in dates:
             key: GridKey = (element, region, res, _digits(date))
             if self._store.has(key) and not replace:
                 continue  # served from disk; this is also how a range resumes (F2)
             if not cutoff_done:
-                cutoff = provisional_boundary(
-                    element, res=res, region=region, _fetcher=self._fetcher
-                )
+                cutoff = self._cutoff_best_effort(element, res, region)
                 cutoff_done = True
             ftp_url = _endpoints.ftp_grid_path(
                 element, date, res=res, region=region, dataset=dataset
@@ -529,14 +531,39 @@ class Destination:
             )
             fetched = self._fetch_bytes(ftp_url=ftp_url, mirror_url=mirror_url)
             record = self._release_record(element, date, res, region)
+            release_date = record.release_date if record else None
+            grid_count = record.grid_count if record else None
+            # Version metadata is best-effort: the grid download succeeded, so the grid is stored
+            # even when the releaseDate/gridCount service could not be reached — but a missing
+            # version field is warned loudly, never dropped silently, and never aborts the download.
+            if not warned and (cutoff is None or release_date is None or grid_count is None):
+                warnings.warn(
+                    f"stored {element} grids without complete version provenance (release date, "
+                    "grid count, and/or provisional cutoff): PRISM's metadata service was "
+                    "unavailable. Re-run when it is reachable to fill these in.",
+                    ProvenanceWarning,
+                    stacklevel=3,
+                )
+                warned = True
             self._decode_crop_store(
                 key,
                 fetched,
-                release_date=record.release_date if record else None,
-                grid_count=record.grid_count if record else None,
+                release_date=release_date,
+                grid_count=grid_count,
                 provisional_cutoff=cutoff,
                 buffer=buffer,
             )
+
+    def _cutoff_best_effort(self, element: str, res: str, region: str) -> str | None:
+        """The stable/provisional cutoff, or ``None`` if the metadata service can't supply it.
+
+        Best-effort like the per-date release record: a metadata outage should not abort a fetch
+        whose file download works. The caller warns loudly when this returns ``None``.
+        """
+        try:
+            return provisional_boundary(element, res=res, region=region, _fetcher=self._fetcher)
+        except (TransientError, PermanentError, GridUnavailable, ValueError):
+            return None
 
     def _do_fetch_normals(
         self, *, element: str, timestep: str, periods: list[str], res: str, replace: bool

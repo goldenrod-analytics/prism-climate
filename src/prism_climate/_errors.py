@@ -8,6 +8,15 @@ fetch. The transient/permanent split tells a caller whether a retry is even sens
 from __future__ import annotations
 
 
+class ProvenanceWarning(UserWarning):
+    """A grid was stored without complete version provenance.
+
+    Not an error: the grid download succeeded, but PRISM's metadata service could not supply the
+    release date, grid count, or provisional cutoff, so those fields are absent from the output.
+    Warned loudly rather than dropped silently, because missing provenance is easy to overlook.
+    """
+
+
 class PrismClimateError(Exception):
     """Base class for every error this library raises."""
 

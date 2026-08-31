@@ -455,3 +455,23 @@ def test_stale_grids_detects_advanced_release(tmp_path) -> None:
         ("tmin", "us", "800m", "20250501"),
         ("tmin", "us", "800m", "20250502"),
     }
+
+
+def test_metadata_outage_warns_but_stores_the_grid(tmp_path) -> None:
+    # the file download works but the metadata service is down: the grid is still stored, a loud
+    # warning fires, and the version fields are simply absent — the fetch does not abort.
+    from prism_climate._errors import TransientError
+
+    class NoMeta(FakeFetcher):
+        def metadata(self, url: str) -> str:
+            raise TransientError("releaseDate service unavailable")
+
+    with pytest.warns(pc.ProvenanceWarning):
+        dest = pc.fetch(
+            tmp_path / "nm", element="tmin", dates=["2025-05-01"], geometry=AREA, _fetcher=NoMeta()
+        )
+    da = dest.to_dataarray("tmin")
+    assert da.attrs["prism_element"] == "tmin"  # the grid is stored and valid
+    assert "prism_provisional_cutoff" not in da.attrs  # the missing fields are absent, not None
+    assert "prism_release_date" not in da.attrs
+    assert "prism_grid_count" not in da.attrs
