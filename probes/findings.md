@@ -516,7 +516,7 @@ from inside the Azure Container Apps job, which is the only place question (2) i
 fetched and verified byte-for-byte against the HTTP package — and the decisive question (2) answered
 2026-08-29 from inside the deployed Azure Container Apps job (the environment the library will run in).
 **All four pass; FTP is the transport.** The requirements were rewritten to match the same day (§2,
-§5, §6, F1/F2/F5/F6/§7; open item §9 #6 resolved).
+§5, §6, F1/F2/F5/F6/§7; the transport decision is recorded in §9).
 
 **Finding (2026-08-28).**
 
@@ -573,10 +573,10 @@ than a path bug, so `_endpoints` must be built from the live order, not the PDF 
 
 **Folded into requirements (2026-08-29).** §2 gains FTP as the primary grid source (with the
 corrected tree order); §5 replaces the mandatory cache with a user-managed destination directory (the
-rate limit stops being the architectural constraint); §6 narrows pacing and refusal memory to the
-HTTP calls; F1/F2/F5/F6 and the illustrative API in §7 follow; open item §9 #6 is resolved. The
-CLAUDE.md "download-and-cache only" boundary is reversed in the same change, with the reversal and its
-reasoning recorded (§9 #6, and CLAUDE.md).
+rate limit stops being the architectural constraint); §6 sheds the rate-limit and refusal machinery
+(both file paths are uncapped); F1/F2/F5/F6 and the illustrative API in §7 follow; the transport
+decision is recorded in §9. The CLAUDE.md "download-and-cache only" boundary is reversed in the same
+change, with the reversal and its reasoning recorded (§9 and CLAUDE.md).
 
 **Conclusion — FTP is the grid transport.** Anonymous FTP delivers the byte-identical grid package,
 reuses one control connection across many `RETR`s, and is reachable from the restrictive cloud egress

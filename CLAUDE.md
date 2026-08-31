@@ -129,7 +129,7 @@ that premise. What survives the reversal, and why:
 - **Never discard the ancillary files** in a grid package (`.info.txt`, `.stn.csv`, `.xml`, …). They
   are the evidence of which model run produced a grid.
 
-See `docs/requirements.md` §2, §5–§6, and §9 #6 for the full reasoning and the recorded reversal.
+See `docs/requirements.md` §2, §5–§6, and §9 ("Decisions on record") for the full reasoning and the recorded reversal.
 
 ### The store is a convenience now — but staleness is still correctness
 
