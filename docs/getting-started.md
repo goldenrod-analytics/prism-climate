@@ -136,6 +136,31 @@ cutoff = pc.provisional_boundary("tmin", res="800m")
 Every grid also carries its release date, grid count, and the cutoff used to classify it in its
 provenance attributes, so a stored `provisional` flag stays meaningful later.
 
+## Which of my stored grids are out of date?
+
+The two calls above ask about PRISM's *current* state. Two more ask about *your* stored grids, so
+you can refresh only what needs it:
+
+```python
+# grids PRISM has re-released since you fetched them — one metadata call, no download
+stale = grids.stale_grids(element="tmin")
+
+# grids still provisional (grid count below the maximum) — read from the manifest, no network
+provisional = grids.provisional_grids(element="tmin")
+```
+
+Both return the stored grids' keys, `(element, region, resolution, date)`. To refresh just the ones
+PRISM has moved, pull the dates out and re-fetch them:
+
+```python
+dates = [key[3] for key in stale]
+grids.fetch(element="tmin", dates=dates, replace=True)   # re-fetch only what changed
+```
+
+`stale_grids` compares each stored grid's release date against the live one; `provisional_grids`
+reads the stored grid counts, so you can see which parts of an analysis rest on data that may still
+move.
+
 ## 30-year normals
 
 Normals (the current 1991–2020 period) come from the same file tree, keyed by a **2020 placeholder
@@ -167,8 +192,7 @@ reading the manifest touches no network.
 grids = pc.open("~/prism/nm")
 grids.geometry                                  # the area this destination covers
 
-grids.fetch(element="tmin", dates=["2024-05-22"])          # extend
-grids.fetch(element="tmin", dates=stale, replace=True)     # re-fetch grids PRISM has re-released
+grids.fetch(element="tmin", dates=["2024-05-22"])          # extend with more dates
 
 grids.remove(dates=["2024-05-01"], elements=["tmin"])      # returns what it removed
 grids.destroy()                                            # remove the whole directory
