@@ -1,0 +1,253 @@
+"""Decode a grid package to the data contract (design.md §2 `_normalize`, §3).
+
+Pure logic, no network. Opens the COG with ``rioxarray`` so CRS, coordinates, and the nodata value
+all come from the raster itself (nodata is read, never hardcoded — findings §0), sets ``units`` from
+the per-element map (never inferred — an unmapped element raises), and stamps every provenance
+attribute the contract requires (requirements §3). The output shape is ``(time, y, x)``.
+
+Per-date provenance (release date, grid count, dataset type, content hash, fetch time) is stored as
+scalar attributes on a single decoded grid, as the contract describes. When ``stack_time`` combines
+several dates, those same fields are promoted to ``time``-indexed coordinates — a scalar attribute
+cannot hold a value that differs per date — while the invariant facts (element, units, region,
+resolution, day definition, package version) stay attributes.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from datetime import datetime
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _dist_version
+from typing import Any, cast
+
+import numpy as np
+import rioxarray  # noqa: F401  (registers the .rio accessor)
+import xarray as xr
+from rasterio.io import MemoryFile
+
+from ._errors import PrismClimateError, UnknownElement, UnknownResolution
+from ._package import GridPackage
+
+DAY_DEFINITION = "24h ending 1200Z on the labeled date"
+
+#: Units per element, CF spelling — set explicitly, never inferred (requirements §2, §3).
+UNITS = {
+    "ppt": "mm",
+    "tmin": "degC",
+    "tmax": "degC",
+    "tmean": "degC",
+    "tdmean": "degC",
+    "vpdmin": "hPa",
+    "vpdmax": "hPa",
+    "soltotal": "MJ m-2 day-1",
+    "solclear": "MJ m-2 day-1",
+    "solslope": "MJ m-2 day-1",
+    "soltrans": "1",  # dimensionless (mean effective cloud transmittance, 0–1)
+}
+
+#: Filename resolution token → the request-path resolution (findings §0).
+_TOKEN_RESOLUTION = {"25m": "4km", "30s": "800m", "15s": "400m"}
+
+# Provenance that varies per date; promoted to time coordinates when grids are stacked.
+_PER_DATE_ATTRS = (
+    "prism_release_date",
+    "prism_grid_count",
+    "prism_provisional_cutoff",
+    "prism_dataset_type",
+    "content_sha256",
+    "fetch_datetime",
+)
+# Facts shared by every variable on the same grid; lifted to the Dataset in to_dataset.
+_SHARED_ATTRS = (
+    "prism_region",
+    "prism_resolution",
+    "prism_day_definition",
+    "prism_climate_version",
+    "fetch_datetime",
+)
+
+
+def to_dataarray(
+    pkg: GridPackage,
+    *,
+    fetch_datetime: datetime,
+    content_sha256: str,
+    release_date: str | None = None,
+    grid_count: int | None = None,
+    provisional_cutoff: str | None = None,
+) -> xr.DataArray:
+    """Decode one grid package to a contract-shaped ``(time, y, x)`` ``DataArray``.
+
+    Whether the package is a time-series grid or a 30-year normal is read from the filename
+    (the ``_avg_30y`` suffix and ``/normals/`` marker, findings §3), which selects the provenance
+    variant. The version metadata (``release_date``, ``grid_count``, ``provisional_cutoff``) applies
+    to time-series grids; a normal ignores it and records its period and vintage instead.
+    """
+    meta = _parse_filename(pkg.filename)
+    element = meta["element"]
+    if element not in UNITS:
+        raise UnknownElement(
+            f"no unit is defined for element {element!r}; refusing to guess (requirements §2)"
+        )
+
+    da = _open_cog(pkg.tif)
+    da = _add_time(da, meta["date_token"])
+    da.name = element
+
+    attrs: dict[str, Any] = {
+        "units": UNITS[element],
+        "prism_element": element,
+        "prism_region": meta["region"],
+        "prism_resolution": meta["resolution"],
+        "prism_dataset_type": pkg.info.get("PRISM_DATASET_TYPE", ""),
+        "prism_day_definition": DAY_DEFINITION,
+        "fetch_datetime": _iso(fetch_datetime),
+        "content_sha256": content_sha256,
+        "prism_climate_version": _package_version(),
+    }
+    if meta["is_normal"]:
+        attrs["prism_normals_period"] = _read_period(pkg.fgdc_xml)
+        attrs["prism_normals_version"] = pkg.info.get("PRISM_DATASET_VERSION", "")
+    else:
+        attrs["prism_release_date"] = release_date
+        if grid_count is not None:
+            attrs["prism_grid_count"] = grid_count
+        attrs["prism_provisional_cutoff"] = provisional_cutoff
+
+    da.attrs = {k: v for k, v in attrs.items() if v is not None}
+    _require_contract(da)
+    return da
+
+
+def stack_time(grids: Sequence[xr.DataArray]) -> xr.DataArray:
+    """Concatenate single grids into a ``(time, y, x)`` cube, sorted by time.
+
+    Invariant provenance (element, units, region, resolution, day definition, version) stays an
+    attribute. Provenance that varies per date is promoted to a ``time``-indexed coordinate, so no
+    per-date value is lost to a scalar-attribute collision.
+    """
+    if not grids:
+        raise ValueError("stack_time needs at least one grid")
+    if len(grids) == 1:
+        # a single grid is the atomic contract shape (§3): keep its scalar provenance attributes.
+        # Promotion to time coordinates only applies once there are several dates whose per-date
+        # provenance a scalar attribute could not hold.
+        return grids[0].sortby("time")
+
+    prepared = []
+    for da in grids:
+        da = da.copy()
+        coords = {
+            name: ("time", np.asarray([da.attrs[name]]))
+            for name in _PER_DATE_ATTRS
+            if name in da.attrs
+        }
+        da = da.assign_coords(coords)
+        da.attrs = {k: v for k, v in da.attrs.items() if k not in _PER_DATE_ATTRS}
+        prepared.append(da)
+
+    cube = xr.concat(prepared, dim="time", combine_attrs="override")
+    return cube.sortby("time")
+
+
+def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset:
+    """Combine several single-variable grids into a ``Dataset``.
+
+    Units and per-variable provenance stay on each member ``DataArray``; the facts shared by every
+    variable (region, resolution, day definition, package version, fetch time) move to the
+    ``Dataset`` (design.md §7).
+    """
+    if not grids:
+        raise ValueError("to_dataset needs at least one grid")
+
+    ds = xr.Dataset({da.name: da for da in grids})
+    shared: dict[str, Any] = {}
+    for name in _SHARED_ATTRS:
+        values = {da.attrs.get(name) for da in grids}
+        if len(values) == 1 and (only := next(iter(values))) is not None:
+            shared[name] = only
+            for da in ds.data_vars.values():
+                da.attrs.pop(name, None)
+    ds.attrs = shared
+    return ds
+
+
+# --- internals ------------------------------------------------------------------------------
+
+
+def _open_cog(tif: bytes) -> xr.DataArray:
+    """Open COG bytes, mapping the raster's own nodata to ``NaN`` (read, not hardcoded)."""
+    with MemoryFile(tif) as memfile, memfile.open() as src:
+        # open_rasterio's declared return is a union; a single-band COG is always a DataArray.
+        da = cast(xr.DataArray, rioxarray.open_rasterio(src, masked=True))  # nodata → NaN
+    da = da.squeeze("band", drop=True)  # PRISM grids are single-band
+    return da.astype("float32")
+
+
+def _add_time(da: xr.DataArray, date_token: str) -> xr.DataArray:
+    """Add a length-1 ``time`` dimension carrying PRISM's own date label, unshifted."""
+    stamp = _token_to_datetime64(date_token)
+    return da.expand_dims(time=[stamp])
+
+
+def _token_to_datetime64(token: str) -> np.datetime64:
+    if len(token) == 8:
+        return np.datetime64(f"{token[:4]}-{token[4:6]}-{token[6:8]}")
+    if len(token) == 6:
+        return np.datetime64(f"{token[:4]}-{token[4:6]}-01")
+    if len(token) == 4:
+        return np.datetime64(f"{token}-01-01")
+    raise ValueError(f"cannot read a date from token {token!r}")
+
+
+_FILENAME_RE = re.compile(
+    r"^prism_(?P<element>[a-z]+)_(?P<region>[a-z]+)_(?P<res>\d+[a-z])_"
+    r"(?P<token>\d+)(?P<normal>_avg_30y)?\.(?:tif|zip)$"
+)
+
+
+def _parse_filename(filename: str) -> dict[str, Any]:
+    base = filename.rsplit("/", 1)[-1]
+    match = _FILENAME_RE.match(base)
+    if match is None:
+        raise ValueError(f"{filename!r} is not a PRISM grid-package filename")
+    res_token = match["res"]
+    if res_token not in _TOKEN_RESOLUTION:
+        raise UnknownResolution(f"unknown resolution token {res_token!r} in {filename!r}")
+    return {
+        "element": match["element"],
+        "region": match["region"],
+        "resolution": _TOKEN_RESOLUTION[res_token],
+        "date_token": match["token"],
+        "is_normal": match["normal"] is not None,
+    }
+
+
+def _read_period(fgdc_xml: str) -> str:
+    """Read the 30-year period from the FGDC ``<timeperd>`` beg/end dates (findings §3)."""
+    beg = re.search(r"<begdate>(\d{4})", fgdc_xml)
+    end = re.search(r"<enddate>(\d{4})", fgdc_xml)
+    if beg and end:
+        return f"{beg.group(1)}-{end.group(1)}"
+    return ""
+
+
+def _require_contract(da: xr.DataArray) -> None:
+    """Refuse to ship an array missing a required contract attribute (fail loudly, §6)."""
+    for attr in ("units", "prism_day_definition"):
+        if not da.attrs.get(attr):
+            raise PrismClimateError(
+                f"decoded grid is missing the required contract attribute {attr!r}"
+            )
+
+
+def _iso(dt: datetime) -> str:
+    return dt.isoformat()
+
+
+def _package_version() -> str:
+    try:
+        return _dist_version("prism-climate")
+    except PackageNotFoundError:
+        return "0.0.0+unknown"

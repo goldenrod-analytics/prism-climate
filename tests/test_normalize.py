@@ -1,0 +1,187 @@
+"""Decode a package to the data contract (design.md §2 `_normalize`, §3 the contract in code).
+
+Pure logic against synthetic fixtures, at both resolutions and for more than one variable. The
+output shape `(time, y, x)`, the nodata→NaN read (never hardcoded), units from the per-element map
+(never inferred), and every provenance attribute.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import numpy as np
+import pytest
+
+from prism_climate._errors import UnknownElement
+from prism_climate._normalize import stack_time, to_dataarray, to_dataset
+from prism_climate._package import parse_package
+
+from .fixtures import NODATA, build_grid_zip, build_normals_zip
+
+FETCH_DT = datetime(2026, 5, 2, 12, 0, tzinfo=UTC)
+
+
+def _decode(
+    *,
+    content_sha256: str = "a" * 64,
+    release_date: str | None = "2025-05-03",
+    grid_count: int | None = 8,
+    provisional_cutoff: str | None = "2026-01-31",
+    **kwargs,
+):
+    zip_bytes, filename = build_grid_zip(**kwargs)
+    pkg = parse_package(zip_bytes, filename=filename)
+    return to_dataarray(
+        pkg,
+        fetch_datetime=FETCH_DT,
+        content_sha256=content_sha256,
+        release_date=release_date,
+        grid_count=grid_count,
+        provisional_cutoff=provisional_cutoff,
+    )
+
+
+def test_output_shape_is_time_y_x() -> None:
+    da = _decode(element="tmin", date="20250501")
+    assert da.dims == ("time", "y", "x")
+    assert da.sizes["time"] == 1
+
+
+def test_time_coord_is_prism_date_label_unshifted() -> None:
+    da = _decode(element="tmin", date="20250501")
+    assert da["time"].values[0] == np.datetime64("2025-05-01")
+
+
+def test_crs_present_on_coords() -> None:
+    da = _decode()
+    assert da.rio.crs is not None
+    assert "x" in da.coords and "y" in da.coords
+
+
+def test_nodata_read_from_raster_becomes_nan() -> None:
+    da = _decode()  # default fixture has one -9999 cell
+    assert np.isnan(da.values).sum() == 1
+    assert not np.isnan(da.values).all()
+
+
+def test_nodata_is_not_hardcoded_minus_9999() -> None:
+    # a fixture declaring a different nodata still maps correctly — the value is read, not assumed.
+    values = np.array(
+        [[1.0, 2.0, 3.0, 4.0], [5.0, -8888.0, 7.0, 8.0], [9.0, 10.0, 11.0, 12.0]],
+        dtype="float32",
+    )
+    da = _decode(values=values, nodata=-8888.0)
+    assert np.isnan(da.values).sum() == 1  # the -8888 cell
+    assert (da.values == -9999).sum() == 0  # -9999 is not treated as nodata here
+
+
+@pytest.mark.parametrize(
+    ("element", "units"),
+    [
+        ("ppt", "mm"),
+        ("tmin", "degC"),
+        ("tmax", "degC"),
+        ("tmean", "degC"),
+        ("tdmean", "degC"),
+        ("vpdmin", "hPa"),
+        ("vpdmax", "hPa"),
+    ],
+)
+def test_units_set_from_map(element: str, units: str) -> None:
+    da = _decode(element=element)
+    assert da.attrs["units"] == units
+
+
+def test_unknown_element_raises_no_guess() -> None:
+    zip_bytes, filename = build_grid_zip(element="mystery")
+    pkg = parse_package(zip_bytes, filename=filename)
+    with pytest.raises(UnknownElement):
+        to_dataarray(pkg, fetch_datetime=FETCH_DT, content_sha256="a" * 64, grid_count=8)
+
+
+def test_all_provenance_attrs_stamped() -> None:
+    da = _decode(element="tmin", date="20250501", res_token="30s", dataset_type="an91/r2112")
+    a = da.attrs
+    assert a["units"] == "degC"
+    assert a["prism_element"] == "tmin"
+    assert a["prism_region"] == "us"
+    assert a["prism_resolution"] == "800m"
+    assert a["prism_release_date"] == "2025-05-03"
+    assert a["prism_grid_count"] == 8
+    assert a["prism_provisional_cutoff"] == "2026-01-31"
+    assert a["prism_dataset_type"] == "an91/r2112"  # verbatim compound token
+    assert a["prism_day_definition"] == "24h ending 1200Z on the labeled date"
+    assert a["content_sha256"] == "a" * 64
+    assert a["fetch_datetime"].startswith("2026-05-02T12:00:00")
+    assert a["prism_climate_version"]
+
+
+def test_resolution_from_4km_token() -> None:
+    da = _decode(res_token="25m")
+    assert da.attrs["prism_resolution"] == "4km"
+
+
+def test_normals_variant_attrs() -> None:
+    zip_bytes, filename = build_normals_zip(
+        element="tmin", normals_version="M5", normals_period="1991-2020"
+    )
+    pkg = parse_package(zip_bytes, filename=filename)
+    da = to_dataarray(pkg, fetch_datetime=FETCH_DT, content_sha256="b" * 64)
+    a = da.attrs
+    assert a["prism_normals_period"] == "1991-2020"  # from the .xml <timeperd>
+    assert a["prism_normals_version"] == "M5"  # from PRISM_DATASET_VERSION
+    assert a["prism_dataset_type"] == "an91/r2207h, normals/9120.b"  # verbatim
+    # the two re-modeling attrs do not apply to a static normal
+    assert "prism_release_date" not in a
+    assert "prism_grid_count" not in a
+    assert "prism_provisional_cutoff" not in a
+
+
+def test_stack_time_builds_a_cube_sorted_by_time() -> None:
+    g1 = _decode(date="20250508")
+    g2 = _decode(date="20250501")
+    cube = stack_time([g1, g2])
+    assert cube.dims == ("time", "y", "x")
+    assert list(cube["time"].values) == [np.datetime64("2025-05-01"), np.datetime64("2025-05-08")]
+    # invariant provenance stays an attr; per-date provenance rides along the time axis.
+    assert cube.attrs["prism_element"] == "tmin"
+    assert cube.attrs["units"] == "degC"
+    assert "prism_release_date" in cube.coords
+
+
+def test_stack_time_preserves_per_date_release_dates() -> None:
+    da1 = _decode(date="20250501", release_date="2025-05-03", content_sha256="1" * 64)
+    da2 = _decode(date="20250508", release_date="2025-05-10", grid_count=7, content_sha256="2" * 64)
+    cube = stack_time([da1, da2])
+    rel = dict(
+        zip(
+            cube["time"].values.astype("datetime64[D]").astype(str),
+            cube["prism_release_date"].values,
+            strict=True,
+        )
+    )
+    assert rel["2025-05-01"] == "2025-05-03"
+    assert rel["2025-05-08"] == "2025-05-10"
+
+
+def test_to_dataset_partitions_shared_and_per_variable_attrs() -> None:
+    tmin = _decode(element="tmin", date="20250501")
+    tmax = _decode(element="tmax", date="20250501")
+    ds = to_dataset([tmin, tmax])
+    assert set(ds.data_vars) == {"tmin", "tmax"}
+    # per-variable provenance lives on each member
+    assert ds["tmin"].attrs["units"] == "degC"
+    assert ds["tmin"].attrs["prism_element"] == "tmin"
+    assert ds["tmax"].attrs["prism_element"] == "tmax"
+    # shared facts live on the Dataset
+    assert ds.attrs["prism_region"] == "us"
+    assert ds.attrs["prism_resolution"] == "800m"
+    assert ds.attrs["prism_day_definition"] == "24h ending 1200Z on the labeled date"
+    assert "units" not in ds.attrs  # units differ per variable, so not a Dataset-level attr
+
+
+def test_missing_nodata_maps_nothing() -> None:
+    # a grid with no nodata cells decodes with no NaNs.
+    values = np.arange(12, dtype="float32").reshape(3, 4)
+    da = _decode(values=values, nodata=NODATA)
+    assert np.isnan(da.values).sum() == 0

@@ -1,18 +1,560 @@
 """prism-climate: an unofficial Python client for PRISM gridded climate data.
 
-This package fetches, caches, and normalizes PRISM grids into documented ``xarray``
-objects with provenance sufficient to reproduce a result later. See ``docs/requirements.md``
-for the scope and the data contract shared with the sibling package ``gddkit``.
+Fetches, stores, and normalizes PRISM grids into documented ``xarray`` objects with provenance
+sufficient to reproduce a result later (the data contract shared with ``gddkit`` is in
+``docs/requirements.md`` §3). A **fetch defines a destination** — an area plus dates written to a
+directory — and everything else reads from that destination handle (design.md §2 ``__init__``).
 
-This is a pre-release skeleton: the public API described in the requirements is not yet
-implemented.
+The public surface: module-level :func:`fetch`, :func:`open`, and :func:`provisional_boundary`, plus
+the :class:`Destination` handle they return.
 """
 
-from importlib.metadata import PackageNotFoundError, version
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _dist_version
+from pathlib import Path
+from typing import Any, Literal, Protocol, TypeAlias, cast
+
+import numpy as np
+import rioxarray  # noqa: F401  (registers the .rio accessor)
+import xarray as xr
+from rasterio.io import MemoryFile
+from shapely.geometry import mapping, shape
+from shapely.geometry.base import BaseGeometry
+from shapely.ops import unary_union
+
+from . import _endpoints
+from ._endpoints import _digits
+from ._errors import (
+    DateOutOfRange,
+    GridUnavailable,
+    MalformedPackage,
+    PermanentError,
+    PrismClimateError,
+    TransientError,
+    UnknownElement,
+    UnknownRegion,
+    UnknownResolution,
+)
+from ._fetch import DEFAULT_MIN_INTERVAL, Fetched, FtpTransport, fetch_metadata, fetch_mirror
+from ._fetch import parse_release_records as _parse_release_records
+from ._normalize import stack_time, to_dataarray, to_dataset
+from ._package import parse_package
+from ._store import GridKey, Store
+from ._subset import bbox_of, crop_bbox, extract_points, mask_geometry
 
 try:
-    __version__ = version("prism-climate")
-except PackageNotFoundError:  # running from a source checkout that was never installed
+    __version__ = _dist_version("prism-climate")
+except PackageNotFoundError:  # a source checkout that was never installed
     __version__ = "0.0.0+unknown"
 
-__all__ = ["__version__"]
+__all__ = [
+    "fetch",
+    "open",
+    "provisional_boundary",
+    "Destination",
+    "ReleaseInfo",
+    "PrismClimateError",
+    "TransientError",
+    "PermanentError",
+    "DateOutOfRange",
+    "GridUnavailable",
+    "UnknownElement",
+    "UnknownRegion",
+    "UnknownResolution",
+    "MalformedPackage",
+    "__version__",
+]
+
+GeometryInput: TypeAlias = BaseGeometry | Sequence[BaseGeometry] | str | Path
+PointInput: TypeAlias = tuple[float, float]
+MaskMode: TypeAlias = Literal["outside", "inside"] | None
+
+
+class _Fetcher(Protocol):
+    """The seam between the orchestration and the network — real or a test stand-in.
+
+    A fetcher fetches one file (FTP primary, HTTPS mirror fallback) and answers a metadata URL.
+    """
+
+    def grid(self, *, ftp_url: str, mirror_url: str) -> Fetched: ...
+    def metadata(self, url: str) -> str: ...
+
+
+# PRISM cell size in degrees, per resolution — used for the default half-cell fetch buffer (F5).
+_CELL_DEGREES = {"4km": 1 / 24, "800m": 1 / 120}
+_NODATA = -9999.0
+
+
+@dataclass(frozen=True)
+class ReleaseInfo:
+    """Per-date version awareness (F4): release date, grid count, and the provisional flag."""
+
+    data_date: str
+    release_date: str
+    grid_count: int
+    provisional: bool
+
+
+# --- the file+metadata fetcher (injectable for offline tests) -------------------------------
+
+
+class _LiveFetcher:
+    """Fetch files (FTP primary, HTTPS mirror fallback) and metadata under the fetch discipline.
+
+    The FTP control connection is opened lazily and reused across a run. If it cannot be opened,
+    every file falls back to the HTTPS mirror. Metadata always uses the web service.
+    """
+
+    def __init__(
+        self,
+        *,
+        ftp_factory: Callable[[], Any] | None = None,
+        session: Any | None = None,
+        min_interval: float = DEFAULT_MIN_INTERVAL,
+    ) -> None:
+        self._ftp_factory = ftp_factory
+        self._session = session
+        self._min_interval = min_interval
+        self._transport: FtpTransport | None = None
+        self._ftp_down = False
+
+    def __enter__(self) -> _LiveFetcher:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self._transport is not None:
+            self._transport.__exit__(*exc)
+            self._transport = None
+
+    def grid(self, *, ftp_url: str, mirror_url: str) -> Fetched:
+        if not self._ftp_down:
+            try:
+                transport = self._ensure_ftp()
+            except OSError:
+                self._ftp_down = True  # connection can't be opened → mirror for the rest of the run
+            else:
+                try:
+                    return transport.retr(ftp_url)
+                except TransientError:
+                    pass  # a per-file transient failure → try the mirror for this file
+        return fetch_mirror(mirror_url, session=self._session)
+
+    def metadata(self, url: str) -> str:
+        return fetch_metadata(url, session=self._session)
+
+    def _ensure_ftp(self) -> FtpTransport:
+        if self._transport is None:
+            transport = FtpTransport(
+                connection_factory=self._ftp_factory, min_interval=self._min_interval
+            )
+            transport.__enter__()
+            self._transport = transport
+        return self._transport
+
+
+# --- public functions -----------------------------------------------------------------------
+
+
+def fetch(
+    dest: str | Path,
+    *,
+    element: str,
+    dates: str | Sequence[str],
+    geometry: GeometryInput,
+    res: str = "800m",
+    region: str = "us",
+    dataset: str = "an",
+    buffer: float | None = None,
+    replace: bool = False,
+    _fetcher: _Fetcher | None = None,
+) -> Destination:
+    """Fetch grids into a destination directory, cropped to ``geometry``'s bounding box.
+
+    A fetch defines the destination's one extent (the geometry's bbox plus ``buffer``, half a cell
+    by default); it does not mask. ``dates`` is a single date or a list. A date already present is
+    served from disk, not re-fetched, unless ``replace=True`` — which is also how a range resumes
+    after an interruption (F2, §5).
+    """
+    geom = _resolve_geometry(geometry)
+    store = _open_or_create_store(dest, region=region, resolution=res, geometry=geom)
+    destination = Destination(store, fetcher=_fetcher)
+    destination._do_fetch(
+        element=element,
+        dates=_as_date_list(dates),
+        res=res,
+        region=region,
+        dataset=dataset,
+        replace=replace,
+        buffer=buffer,
+    )
+    return destination
+
+
+def open(dest: str | Path) -> Destination:  # noqa: A001 — matches the documented API name
+    """Re-open an existing destination directory. Reads the manifest; touches no network."""
+    return Destination(Store.open(dest))
+
+
+def provisional_boundary(
+    element: str,
+    *,
+    res: str = "800m",
+    region: str = "us",
+    _fetcher: _Fetcher | None = None,
+    today: str | None = None,
+) -> str:
+    """The current stable/provisional cutoff: the newest data date already at the maximum count.
+
+    Anything after it is provisional. One ``releaseDate`` range walk finds it — a queried date,
+    not a hardcoded six-month window (§2, F4).
+    """
+    fetcher = _fetcher if _fetcher is not None else _LiveFetcher()
+    end = today or datetime.now(UTC).date().isoformat()
+    start = (np.datetime64(end) - np.timedelta64(420, "D")).astype(str)
+    url = _endpoints.releasedate_url(element, start, res=res, region=region, date2=end)
+    records = _parse_release_records(_metadata(fetcher, url))
+    stable = [r for r in records if r.grid_count >= _endpoints_max_count(element)]
+    if not stable:
+        raise GridUnavailable(f"no stable {element} grid found in releaseDate walk {start}..{end}")
+    return max(r.data_date for r in stable)
+
+
+# --- the destination handle -----------------------------------------------------------------
+
+
+class Destination:
+    """A local destination directory: an area plus its stored grids. Returned by fetch/open."""
+
+    def __init__(self, store: Store, *, fetcher: _Fetcher | None = None) -> None:
+        self._store = store
+        self._fetcher: _Fetcher | None = fetcher
+
+    @property
+    def geometry(self) -> BaseGeometry:
+        """The area this destination covers (from the manifest)."""
+        return self._store.geometry
+
+    # --- writes -----------------------------------------------------------------------------
+
+    def fetch(
+        self,
+        *,
+        element: str,
+        dates: str | Sequence[str],
+        res: str | None = None,
+        region: str | None = None,
+        dataset: str = "an",
+        replace: bool = False,
+    ) -> Destination:
+        """Extend this destination with more dates. The geometry is inherited, never re-passed."""
+        self._do_fetch(
+            element=element,
+            dates=_as_date_list(dates),
+            res=res or self._store.resolution,
+            region=region or self._store.region,
+            dataset=dataset,
+            replace=replace,
+            buffer=None,
+        )
+        return self
+
+    def fetch_normals(
+        self, *, element: str, timestep: str, period: str, res: str | None = None
+    ) -> Destination:
+        """Fetch a 30-year normal (F8) into this destination — same contract, from the file tree."""
+        resolution = res or self._store.resolution
+        ftp_url = _endpoints.ftp_normals_path(
+            element, period, timestep, res=resolution, region=self._store.region
+        )
+        mirror_url = _endpoints.mirror_normals_url(
+            element, period, timestep, res=resolution, region=self._store.region
+        )
+        fetched = self._fetch_bytes(ftp_url=ftp_url, mirror_url=mirror_url)
+        key: GridKey = (element, self._store.region, resolution, _digits(period))
+        self._decode_crop_store(
+            key, fetched, release_date=None, grid_count=None, provisional_cutoff=None, buffer=None
+        )
+        return self
+
+    def remove(
+        self, *, dates: list[str] | None = None, elements: list[str] | None = None
+    ) -> list[GridKey]:
+        """Prune stored grids by date and/or element. Returns what it removed."""
+        return self._store.remove(dates=dates, elements=elements)
+
+    def destroy(self) -> None:
+        """Remove the whole destination directory."""
+        import shutil
+
+        shutil.rmtree(self._store.path)
+
+    # --- reads ------------------------------------------------------------------------------
+
+    def to_dataarray(
+        self, element: str, *, geometry: GeometryInput | None = None, mask: MaskMode = None
+    ) -> xr.DataArray:
+        """Load one variable to a contract-shaped ``(time, y, x)`` array (design §2, §3)."""
+        da = self._load_element(element)
+        geom = _resolve_geometry(geometry) if geometry is not None else None
+        if geom is not None:
+            _check_within_extent(geom, self._store.geometry)
+            da = crop_bbox(da, bbox_of(geom))
+        if mask is not None:
+            da = mask_geometry(da, geom or self._store.geometry, mode=mask)
+        return da
+
+    def to_dataset(
+        self,
+        elements: Sequence[str],
+        *,
+        geometry: GeometryInput | None = None,
+        mask: MaskMode = None,
+    ) -> xr.Dataset:
+        """Load several variables sharing the grid into a ``Dataset`` (per-variable provenance)."""
+        grids = [self.to_dataarray(e, geometry=geometry, mask=mask) for e in elements]
+        return to_dataset(grids)
+
+    def extract_points(
+        self,
+        points: Sequence[PointInput],
+        *,
+        element: str,
+        ids: Sequence[str] | None = None,
+        crs: str = "EPSG:4326",
+    ) -> xr.DataArray:
+        """Extract a nearest-cell series at one or more points → ``(time, point)`` (F5).
+
+        ``element`` is required: a destination may hold several variables, so the point series must
+        say which one.
+        """
+        da = self._load_element(element)
+        return extract_points(da, points, ids=ids, crs=crs)
+
+    def release_info(self, *, element: str, start: str, end: str) -> list[ReleaseInfo]:
+        """Per-date release date, grid count, and provisional flag — HTTP metadata, no download.
+
+        ``element`` is required (a destination may hold several variables).
+        """
+        url = _endpoints.releasedate_url(
+            element, start, res=self._store.resolution, region=self._store.region, date2=end
+        )
+        records = _parse_release_records(_metadata(self._get_fetcher(), url))
+        max_count = _endpoints_max_count(element)
+        return [
+            ReleaseInfo(
+                data_date=r.data_date,
+                release_date=r.release_date,
+                grid_count=r.grid_count,
+                provisional=r.grid_count < max_count,
+            )
+            for r in records
+        ]
+
+    # --- internals --------------------------------------------------------------------------
+
+    def _do_fetch(
+        self,
+        *,
+        element: str,
+        dates: list[str],
+        res: str,
+        region: str,
+        dataset: str,
+        replace: bool,
+        buffer: float | None,
+    ) -> None:
+        for date in dates:
+            key: GridKey = (element, region, res, _digits(date))
+            if self._store.has(key) and not replace:
+                continue  # served from disk; this is also how a range resumes (F2)
+            ftp_url = _endpoints.ftp_grid_path(
+                element, date, res=res, region=region, dataset=dataset
+            )
+            mirror_url = _endpoints.mirror_grid_url(
+                element, date, res=res, region=region, dataset=dataset
+            )
+            fetched = self._fetch_bytes(ftp_url=ftp_url, mirror_url=mirror_url)
+            record = self._release_record(element, date, res, region)
+            self._decode_crop_store(
+                key,
+                fetched,
+                release_date=record.release_date if record else None,
+                grid_count=record.grid_count if record else None,
+                provisional_cutoff=self._cutoff(element, res, region),
+                buffer=buffer,
+            )
+
+    def _decode_crop_store(
+        self,
+        key: GridKey,
+        fetched: Fetched,
+        *,
+        release_date: str | None,
+        grid_count: int | None,
+        provisional_cutoff: str | None,
+        buffer: float | None,
+    ) -> None:
+        pkg = parse_package(fetched.content, filename=fetched.filename)
+        content_sha256 = hashlib.sha256(pkg.tif).hexdigest()
+        now = datetime.now(UTC)
+        da_full = to_dataarray(
+            pkg,
+            fetch_datetime=now,
+            content_sha256=content_sha256,
+            release_date=release_date,
+            grid_count=grid_count,
+            provisional_cutoff=provisional_cutoff,
+        )
+        resolution = key[2]
+        pad = buffer if buffer is not None else _CELL_DEGREES.get(resolution, 0.0) / 2
+        cropped = crop_bbox(da_full, bbox_of(self._store.geometry, buffer=pad))
+        stored = replace(pkg, tif=_encode_cog(cropped))
+        self._store.write(
+            key,
+            stored,
+            content_sha256=content_sha256,
+            release_date=release_date,
+            grid_count=grid_count,
+            provisional_cutoff=provisional_cutoff,
+            fetch_datetime=now.isoformat(),
+        )
+
+    def _load_element(self, element: str) -> xr.DataArray:
+        keys = sorted((k for k in self._store._entries if k[0] == element), key=lambda k: k[3])
+        if not keys:
+            raise GridUnavailable(f"no stored grids for element {element!r} in this destination")
+        grids = [self._decode_entry(k) for k in keys]
+        return stack_time(grids)
+
+    def _decode_entry(self, key: GridKey) -> xr.DataArray:
+        pkg = self._store.read(key)
+        e = self._store.entry(key)
+        fdt = (
+            datetime.fromisoformat(e.fetch_datetime)
+            if e.fetch_datetime
+            else datetime(1970, 1, 1, tzinfo=UTC)
+        )
+        return to_dataarray(
+            pkg,
+            fetch_datetime=fdt,
+            content_sha256=e.content_sha256,
+            release_date=e.release_date,
+            grid_count=e.grid_count,
+            provisional_cutoff=e.provisional_cutoff,
+        )
+
+    def _fetch_bytes(self, *, ftp_url: str, mirror_url: str) -> Fetched:
+        return self._get_fetcher().grid(ftp_url=ftp_url, mirror_url=mirror_url)
+
+    def _release_record(self, element: str, date: str, res: str, region: str) -> Any | None:
+        try:
+            url = _endpoints.releasedate_url(element, date, res=res, region=region)
+            records = _parse_release_records(_metadata(self._get_fetcher(), url))
+        except (TransientError, GridUnavailable, ValueError):
+            return None  # version metadata is best-effort; a grid still stores without it
+        return records[0] if records else None
+
+    def _cutoff(self, element: str, res: str, region: str) -> str | None:
+        try:
+            return provisional_boundary(element, res=res, region=region, _fetcher=self._fetcher)
+        except (TransientError, GridUnavailable, ValueError):
+            return None
+
+    def _get_fetcher(self) -> _Fetcher:
+        if self._fetcher is None:
+            self._fetcher = _LiveFetcher()
+        return self._fetcher
+
+
+# --- module helpers -------------------------------------------------------------------------
+
+
+def _metadata(fetcher: _Fetcher, url: str) -> str:
+    return fetcher.metadata(url)
+
+
+def _endpoints_max_count(element: str) -> int:
+    # daily grids max at 8, monthly at 7 (§2); the max is a property of the queried timestep, but
+    # provisional_boundary/release_info walk daily dates, so 8 is the operative maximum here.
+    return 8
+
+
+def _as_date_list(dates: str | Sequence[str]) -> list[str]:
+    if isinstance(dates, str):
+        return [dates]
+    return list(dates)
+
+
+def _resolve_geometry(geometry: GeometryInput) -> BaseGeometry:
+    """Accept a shapely object, a sequence of them, a GeoJSON path, or a GeoDataFrame duck-type."""
+    if isinstance(geometry, BaseGeometry):
+        return geometry
+    if isinstance(geometry, str | Path):
+        return _geometry_from_geojson(Path(geometry))
+    if hasattr(geometry, "geometry"):  # a GeoDataFrame-like object
+        return cast(BaseGeometry, unary_union(list(geometry.geometry)))
+    geoms = list(geometry)
+    if not geoms:
+        raise ValueError("geometry is empty")
+    if all(isinstance(g, BaseGeometry) for g in geoms):
+        return cast(BaseGeometry, unary_union(geoms))
+    raise TypeError(f"unsupported geometry input: {type(geometry)!r}")
+
+
+def _geometry_from_geojson(path: Path) -> BaseGeometry:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data.get("type") == "FeatureCollection":
+        return cast(BaseGeometry, unary_union([shape(f["geometry"]) for f in data["features"]]))
+    if data.get("type") == "Feature":
+        return cast(BaseGeometry, shape(data["geometry"]))
+    return cast(BaseGeometry, shape(data))
+
+
+def _open_or_create_store(
+    dest: str | Path, *, region: str, resolution: str, geometry: BaseGeometry
+) -> Store:
+    path = Path(dest)
+    if (path / "manifest.json").exists():
+        return Store.open(path)  # geometry inherited; the passed one is ignored on an extend
+    return Store.create(path, region=region, resolution=resolution, geometry=mapping(geometry))
+
+
+def _check_within_extent(geometry: BaseGeometry, extent: BaseGeometry) -> None:
+    gminx, gminy, gmaxx, gmaxy = geometry.bounds
+    eminx, eminy, emaxx, emaxy = extent.bounds
+    if gminx < eminx or gminy < eminy or gmaxx > emaxx or gmaxy > emaxy:
+        raise PermanentError(
+            "requested geometry is wider than the destination's stored extent; "
+            "fetch a wider area into a new destination instead of reading past this one"
+        )
+
+
+def _encode_cog(da: xr.DataArray) -> bytes:
+    """Re-encode a cropped grid to COG bytes, filling NaN with PRISM's -9999 nodata sentinel."""
+    single = da.isel(time=0) if "time" in da.dims else da
+    values = np.where(np.isnan(single.values), _NODATA, single.values).astype("float32")
+    height, width = values.shape
+    with MemoryFile() as memfile:
+        with memfile.open(
+            driver="GTiff",
+            height=height,
+            width=width,
+            count=1,
+            dtype="float32",
+            crs=single.rio.crs,
+            transform=single.rio.transform(),
+            nodata=_NODATA,
+            tiled=True,
+            blockxsize=16,
+            blockysize=16,
+            compress="deflate",
+        ) as dst:
+            dst.write(values, 1)
+        return cast(bytes, memfile.read())
