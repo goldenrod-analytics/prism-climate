@@ -195,53 +195,79 @@ def test_open_reads_manifest_without_network(tmp_path) -> None:
     assert da.attrs["prism_element"] == "tmin"
 
 
-def test_release_info_explicit_range(tmp_path) -> None:
+def test_release_info_reads_the_manifest_offline(tmp_path) -> None:
+    # release_info reports the stored (as-fetched) metadata and must not touch the network.
     fake = FakeFetcher()
     dest = pc.fetch(
         tmp_path / "nm", element="tmin", dates=["2025-05-01"], geometry=AREA, _fetcher=fake
     )
-    info = dest.release_info(element="tmin", start="2025-05-01", end="2025-05-01")
+
+    class NoNetwork(FakeFetcher):
+        def metadata(self, url: str) -> str:
+            raise AssertionError("release_info must not touch the network")
+
+        def grid(self, **k):
+            raise AssertionError("release_info must not fetch a grid")
+
+    dest._fetcher = NoNetwork()
+    info = dest.release_info(element="tmin")
+    assert len(info) == 1
     assert info[0].element == "tmin"
+    assert info[0].data_date == "20250501"
+    assert info[0].release_date == "2025-05-03"  # as recorded at fetch
     assert info[0].grid_count == 8
     assert info[0].provisional is False
 
 
 def test_release_info_whole_directory_covers_every_element(tmp_path) -> None:
-    # no args -> every stored element, range inferred from the manifest.
     fake = FakeFetcher()
     dest = pc.fetch(
         tmp_path / "nm", element=["tmin", "tmax"], dates="2025-05-01", geometry=AREA, _fetcher=fake
     )
-    info = dest.release_info()
-    assert {r.element for r in info} == {"tmin", "tmax"}
-    assert all(r.stale is False for r in info)  # stored release date matches the live one
+    assert {r.element for r in dest.release_info()} == {"tmin", "tmax"}
 
 
-def test_release_info_reports_only_stored_grids_not_the_whole_span(tmp_path) -> None:
-    # two dates far apart: the walk may span everything between, but release_info reports only the
-    # two grids actually held, not every date in the range.
-    class WideRange(FakeFetcher):
+def test_release_info_provisional_filter(tmp_path) -> None:
+    # provisional is a field on each record (replacing provisional_grids): filter for it.
+    class ProvisionalMeta(FakeFetcher):
         def metadata(self, url: str) -> str:
-            # the service returns a row for every day in the requested span (May 1-20 here), far
-            # more than the two dates actually stored.
-            element = _url_parts(url)[2]
-            rows = [f"2025-05-{day:02d} 2025-05-03 {element} 8 https://x" for day in range(1, 21)]
-            return "\n".join(rows)
+            parts = _url_parts(url)
+            element = parts[2]
+            if len(parts) >= 5:  # the fetch-time boundary walk needs a stable row
+                return f"2025-04-01 2025-05-01 {element} 8 https://x\n"
+            d = parts[3]  # count 3 (below the daily max of 8) → provisional
+            return f"{d[:4]}-{d[4:6]}-{d[6:8]} 2025-05-03 {element} 3 https://x"
 
     dest = pc.fetch(
         tmp_path / "nm",
         element="tmin",
-        dates=["2025-05-01", "2025-05-20"],
+        dates=["2025-05-01"],
         geometry=AREA,
-        _fetcher=FakeFetcher(),
+        _fetcher=ProvisionalMeta(),
     )
-    dest._fetcher = WideRange()
-    info = dest.release_info(element="tmin")
-    assert {r.data_date for r in info} == {"2025-05-01", "2025-05-20"}  # only the two stored
+    provisional = [r.data_date for r in dest.release_info() if r.provisional]
+    assert provisional == ["20250501"]
 
 
-def test_release_info_stale_flag(tmp_path) -> None:
-    # a stored grid whose live release date has advanced is flagged stale; the filter finds it.
+def test_release_info_missing_metadata_is_none_not_provisional(tmp_path) -> None:
+    # a grid stored while the metadata service was down has unknown version status: None not False.
+    from prism_climate._errors import TransientError
+
+    class NoMeta(FakeFetcher):
+        def metadata(self, url: str) -> str:
+            raise TransientError("service down")
+
+    with pytest.warns(pc.ProvenanceWarning):
+        dest = pc.fetch(
+            tmp_path / "nm", element="tmin", dates="2025-05-01", geometry=AREA, _fetcher=NoMeta()
+        )
+    info = dest.release_info()
+    assert info[0].grid_count is None
+    assert info[0].provisional is None
+
+
+def test_check_updates_detects_advanced_release(tmp_path) -> None:
+    # check_updates pings and returns stored grids PRISM has re-released; no grid download.
     dest = pc.fetch(
         tmp_path / "nm",
         element="tmin",
@@ -252,43 +278,29 @@ def test_release_info_stale_flag(tmp_path) -> None:
 
     class Advanced(FakeFetcher):
         def metadata(self, url: str) -> str:
-            element = url.split("/releaseDate/")[1].split("?")[0].split("/")[2]
+            element = _url_parts(url)[2]
             return (
                 f"2025-05-01 2025-05-20 {element} 8 https://x\n"  # newer than stored
                 f"2025-05-02 2025-05-20 {element} 8 https://x\n"
             )
 
         def grid(self, **k):
-            raise AssertionError("release_info must not fetch a grid")
+            raise AssertionError("check_updates must not fetch a grid")
 
     dest._fetcher = Advanced()
-    info = dest.release_info(element="tmin")
-    assert all(r.stale is True for r in info)
-    stale = [r.data_date for r in info if r.stale]  # the documented one-liner replacing stale_grids
-    assert set(stale) == {"2025-05-01", "2025-05-02"}
+    assert set(dest.check_updates(element="tmin")) == {
+        ("tmin", "us", "800m", "20250501"),
+        ("tmin", "us", "800m", "20250502"),
+    }
 
 
-def test_release_info_unfetched_date_has_stale_none(tmp_path) -> None:
-    # an explicit range may include dates not in the store; those have nothing to compare.
+def test_check_updates_empty_when_unchanged(tmp_path) -> None:
+    # stored release date still matches the live one → nothing stale.
     dest = pc.fetch(
         tmp_path / "nm", element="tmin", dates="2025-05-01", geometry=AREA, _fetcher=FakeFetcher()
     )
-
-    class Range(FakeFetcher):
-        def metadata(self, url: str) -> str:
-            element = url.split("/releaseDate/")[1].split("?")[0].split("/")[2]
-            return (
-                f"2025-05-01 2025-05-03 {element} 8 https://x\n"  # stored
-                f"2025-05-09 2025-05-11 {element} 8 https://x\n"  # NOT stored
-            )
-
-    dest._fetcher = Range()
-    info = {
-        r.data_date: r
-        for r in dest.release_info(element="tmin", start="2025-05-01", end="2025-05-09")
-    }
-    assert info["2025-05-01"].stale is False  # stored, matches
-    assert info["2025-05-09"].stale is None  # not stored, nothing to compare
+    dest._fetcher = FakeFetcher()  # its range branch echoes the stored 2025-05-03
+    assert dest.check_updates(element="tmin") == []
 
 
 def test_provisional_boundary(tmp_path) -> None:
@@ -501,22 +513,21 @@ def _url_parts(url: str) -> list[str]:
 
 
 def test_release_info_monthly_uses_max_7(tmp_path) -> None:
-    # a stable monthly grid tops out at 7, not 8 — a count-7 monthly grid is NOT provisional.
+    # a stored monthly grid at count 7 is stable (monthly maxes at 7, not 8), so NOT provisional.
     class MonthlyMeta(FakeFetcher):
         def metadata(self, url: str) -> str:
-            element = _url_parts(url)[2]
-            return (
-                f"2024-01 2024-07-31 {element} 7 https://x\n"
-                f"2024-02 2024-07-31 {element} 6 https://x\n"
-            )
+            parts = _url_parts(url)
+            element = parts[2]
+            if len(parts) >= 5:
+                return f"2024-01 2024-07-31 {element} 7 https://x\n"
+            d = parts[3]  # a monthly token YYYYMM
+            return f"{d[:4]}-{d[4:6]} 2024-07-31 {element} 7 https://x"  # stored count 7
 
     dest = pc.fetch(
-        tmp_path / "nm", element="tmin", dates=["2025-05-01"], geometry=AREA, _fetcher=FakeFetcher()
+        tmp_path / "nm", element="tmin", dates=["2024-01"], geometry=AREA, _fetcher=MonthlyMeta()
     )
-    dest._fetcher = MonthlyMeta()
-    info = dest.release_info(element="tmin", start="2024-01", end="2024-02")
+    info = dest.release_info(element="tmin")
     assert info[0].grid_count == 7 and info[0].provisional is False  # monthly max reached
-    assert info[1].grid_count == 6 and info[1].provisional is True
 
 
 def test_provisional_boundary_caps_range_end() -> None:
@@ -537,28 +548,6 @@ def test_provisional_boundary_caps_range_end() -> None:
 
     boundary = pc.provisional_boundary("tmin", res="800m", _fetcher=Refusing(), today="2026-08-31")
     assert boundary == "2026-01-31"
-
-
-def test_provisional_grids_from_manifest(tmp_path) -> None:
-    # a stored grid whose grid count is below the daily max is reported provisional — no network.
-    class ProvisionalMeta(FakeFetcher):
-        def metadata(self, url: str) -> str:
-            parts = _url_parts(url)
-            element = parts[2]
-            if len(parts) >= 5:  # the boundary walk during the fetch needs a stable row
-                return f"2025-04-01 2025-05-01 {element} 8 https://x\n"
-            date = parts[3]
-            d = f"{date[:4]}-{date[4:6]}-{date[6:8]}"
-            return f"{d} 2025-05-03 {element} 3 https://x"  # stored grid count 3 → provisional
-
-    dest = pc.fetch(
-        tmp_path / "nm",
-        element="tmin",
-        dates=["2025-05-01"],
-        geometry=AREA,
-        _fetcher=ProvisionalMeta(),
-    )
-    assert dest.provisional_grids(element="tmin") == [("tmin", "us", "800m", "20250501")]
 
 
 def test_metadata_outage_warns_but_stores_the_grid(tmp_path) -> None:
