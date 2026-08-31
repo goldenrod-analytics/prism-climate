@@ -312,7 +312,7 @@ carries enough to diagnose both:
 | `prism_region` | `"us"` |
 | `prism_resolution` | `"800m"` |
 | `prism_release_date` | from the releaseDate service |
-| `prism_grid_count` | update number 1–8 from the **gridCount service** (not the package's `PRISM_DATASET_RELEASE_NUMBER`, which is a different counter — §2). The library keeps PRISM's own term `grid_count` rather than renaming it to `version`, so a user can follow PRISM's docs; the docstring carries the 1–8 gloss. |
+| `prism_grid_count` | update number 1–8 **from the web service** (not the package's `PRISM_DATASET_RELEASE_NUMBER`, which is a different counter that drifts on old vintages — §2). In practice the library reads it from the `releaseDate` response, which carries the grid count as a field, so a single call gets both the release date and the count; the `gridCount` endpoint returns the identical number (§2). The library keeps PRISM's own term `grid_count` rather than renaming it to `version`, so a user can follow PRISM's docs; the docstring carries the 1–8 gloss. |
 | `prism_provisional_cutoff` | the stable/provisional boundary date used to classify this grid (§2) — the newest data date already stable when it was fetched. Stored so a `provisional` flag stays re-evaluable: without it, a stored flag can't later be told apart from "the cutoff simply hadn't reached this date yet." |
 | `prism_dataset_type` | the `PRISM_DATASET_TYPE` token from `.info.txt`, stored **verbatim** (e.g. `"an91/r2112"`) — a compound identifier, not an `AN`/`LT` flag (§2). Derive AN-vs-LT from its prefix if needed. |
 | `prism_day_definition` | `"24h ending 1200Z on the labeled date"` — verified 2026-08-27 (probes/findings.md §1) |

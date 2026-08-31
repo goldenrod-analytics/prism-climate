@@ -5,7 +5,7 @@ All notable changes to prism-climate are recorded here. The format follows
 with one project-specific rule:
 
 > **Numerical-change policy.** Any change that can alter numerical output — including a change
-> to which PRISM grid *vintage* the cache serves — is a **minor** release at minimum, never a
+> to which PRISM grid *vintage* the store serves — is a **minor** release at minimum, never a
 > patch, and gets a dedicated `### Changed numerics` entry stating the magnitude and the
 > conditions under which output differs. Pinned regression values are updated in the same commit.
 
@@ -69,7 +69,6 @@ a real project. A version number, once uploaded to PyPI, can never be reused —
 - A non-404 4xx from the mirror raises `PermanentError`, not `TransientError`.
 - `extract_points` returns `(time,)` for a single point and `(time, point)` for several, matching
   the data contract.
-- 125 tests pass.
 
 ### Changed numerics
 - First implementation: the store now decides which grid *vintage* it serves. Because that changes

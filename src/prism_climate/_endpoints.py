@@ -274,7 +274,12 @@ def releasedate_url(
 
 def gridcount_url(element: str, date: str, region: str = "us") -> str:
     """The gridCount metadata URL: a single integer 1–8. No ``<res>`` segment — the update number
-    is identical across resolutions (requirements §2)."""
+    is identical across resolutions (requirements §2).
+
+    Provided for completeness (it is a documented PRISM endpoint), but the library does not call it:
+    the ``releaseDate`` response already carries the grid count as a field, so one call to
+    ``releasedate_url`` gets both the release date and the count. The two return the same number.
+    """
     _check_time_series_element(element)
     _check_region(region)
     _, token = _timestep_and_token(date)

@@ -355,7 +355,8 @@ class Destination:
     def extract_points(self, points: Sequence[PointInput], *, ids: Sequence[str] | None = None,
                        crs: str = "EPSG:4326") -> xr.DataArray: ...            # (time, point)
 
-    def release_info(self, *, start: str, end: str) -> list[ReleaseInfo]: ... # HTTP metadata, no grid download
+    def release_info(self, *, element: str | None = None) -> list[ReleaseInfo]: ...  # from the manifest, no network
+    def check_updates(self, *, element: str | None = None) -> list[GridKey]: ...     # one ping: re-released grids
     def remove(self, *, dates=None, elements=None) -> list[GridKey]: ...      # returns what it removed
     def destroy(self) -> None: ...                                            # remove the whole destination
 ```
@@ -405,7 +406,7 @@ carrying the CRS, and the provenance attributes below.
 | `units` | the per-element units map in `_normalize` (never inferred) |
 | `prism_element`, `prism_region`, `prism_resolution` | the request |
 | `prism_release_date` | the `releaseDate` service (stored in the manifest) |
-| `prism_grid_count` | the `gridCount` service (not the package field) |
+| `prism_grid_count` | the web service — read from the `releaseDate` response's grid-count field (one call gets the release date and the count together); the `gridCount` endpoint returns the same number. Never the package's `PRISM_DATASET_RELEASE_NUMBER` field. |
 | `prism_provisional_cutoff` | the stable/provisional cutoff date when fetched — stored so a `provisional` flag stays re-evaluable (requirements §3, F4) |
 | `prism_dataset_type` | `PRISM_DATASET_TYPE` from `.info.txt`, verbatim |
 | `prism_day_definition` | the constant `"24h ending 1200Z on the labeled date"` |
@@ -424,7 +425,8 @@ stays the verbatim compound token.
 
 **`Dataset` attribute placement** (§7): because units and provenance differ per variable, they live
 on each member `DataArray`; only the facts shared by every variable in the set — region, resolution,
-date, day definition, package version, fetch time — go on the `Dataset`.
+day definition, package version — go on the `Dataset`. (`fetch_datetime` is *not* shared: it varies
+per grid, so it stays with the per-date provenance — see §7.)
 
 **Provenance survives a subset.** `crop_bbox`, `mask_geometry`, and `extract_points` carry the
 attributes through unchanged; the transform functions copy attributes explicitly rather than relying

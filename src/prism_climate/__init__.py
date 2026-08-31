@@ -239,10 +239,15 @@ def provisional_boundary(
     _fetcher: _Fetcher | None = None,
     today: str | None = None,
 ) -> str:
-    """The current stable/provisional cutoff: the newest data date already at the maximum count.
+    """The current stable/provisional cutoff: the newest **daily** data date already at the maximum
+    count. Anything after it is provisional. One ``releaseDate`` range walk finds it — a queried
+    date, not a hardcoded six-month window (§2, F4).
 
-    Anything after it is provisional. One ``releaseDate`` range walk finds it — a queried date,
-    not a hardcoded six-month window (§2, F4).
+    0.1 limitation: the walk uses daily date tokens, so the cutoff it returns is always a daily
+    date. A per-grid ``prism_provisional_cutoff`` stamped on a monthly or annual grid is therefore a
+    daily date. This does not affect the grid's own ``provisional`` flag, which is computed against
+    the correct per-timestep maximum (7 monthly / 8 daily); a monthly/annual-scoped boundary query
+    is not yet exposed.
     """
     fetcher = _fetcher if _fetcher is not None else _LiveFetcher()
     end = today or datetime.now(UTC).date().isoformat()

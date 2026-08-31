@@ -50,8 +50,8 @@ da.attrs["units"]  # 'degC' — always set, never inferred
 # A nearest-cell point series → (time, point).
 series = grids.extract_points([(-106.6, 35.1)], element="tmin", ids=["ABQ"])
 
-# Version awareness, without downloading a grid.
-info = grids.release_info(element="tmin", start="2024-05-01", end="2024-05-15")
+# Version status of the grids you hold — read from the manifest, no network.
+info = grids.release_info(element="tmin")
 ```
 
 A step-by-step walkthrough — masking, several variables, normals, and the version/staleness

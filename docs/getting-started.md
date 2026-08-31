@@ -342,11 +342,15 @@ Coordinates:
 Attributes:
     units:                  degC
     prism_element:          tmin
+    prism_region:           us
     prism_resolution:       4km
     prism_normals_period:   1991-2020
     prism_normals_version:  M5
     prism_dataset_type:     an91/r2207h, normals/9120.b
     prism_day_definition:   24h ending 1200Z on the labeled date
+    fetch_datetime:         2026-08-31T19:36:14+00:00
+    content_sha256:         895211268f0e9073...
+    prism_climate_version:  0.1.0
 ```
 
 A normal is a 30-year average, not a dated model run, so it carries `prism_normals_period` and
