@@ -1,0 +1,557 @@
+# prism-climate — Design
+
+**Status:** Draft for review. Signatures are provisional (the design spec finalizes them); the
+transport, cache-format, and output-shape decisions are resolved (§7).
+
+**What this document is.** `requirements.md` says *what* the library must do and why. This says
+*how* the code is organized and works — module boundaries, function signatures, internals, and the
+testing approach. Where the two disagree, that is a bug to fix, not a difference to live with.
+
+**Everything here is now settled.** The output shape `(time, y, x)` was confirmed in review — the
+normalize step and the public API are both written to it. The grid transport is **FTP** and the store
+is a user-managed **destination directory**, not a mandatory cache: the FTP egress probe passed on
+2026-08-29 (requirements §9, "Decisions on record"; probes/findings.md §5), which resolved
+both the transport question and what had been the open cache-format question (the answer: a directory
+of cropped grids plus a `manifest.json`). This design is written to those.
+
+Everything else is pinned by the requirements and the probe findings, so the rest of the design is
+written now.
+
+---
+
+## 1. Architecture at a glance
+
+One split organizes the whole library: a **network-and-store layer** that talks to PRISM and writes
+bytes to disk, kept apart from a **pure transform layer** that turns bytes into `xarray` objects with
+no network. The transform layer takes and returns arrays and dictionaries only, so it is tested
+against hand-built fixture packages with no live service — which is most of the library's logic.
+
+`__init__` orchestrates both paths below; `_store` checks the manifest to decide which one a request
+takes.
+
+```
+ fetch(dest, …) / open(dest) / Destination methods    ← public API (__init__) drives both paths
+        │
+        ▼
+   _store: is this date/element already on disk (per the manifest)?
+
+ WRITE PATH — a miss; the only path that hits the network:
+   _fetch: FTP RETR (primary)  ◀── _endpoints builds the FTP path / mirror URL   [network layer]
+        └ HTTPS mirror GET (fallback for bytes); web service releaseDate / gridCount (metadata)
+     → a whole-CONUS .zip grid package
+   _package:   unzip → parse .info.txt / .stn.csv → COG             [pure transform]
+   _normalize: COG → DataArray (CRS, NaN, units, provenance attrs)  [pure transform]
+   _subset.crop_bbox: clip the decoded grid to the destination's extent   [pure transform]
+   _store.write: write the cropped .tif + ancillary files, update the manifest
+
+ READ PATH — a hit, and every to_dataarray / to_dataset / extract_points; no network:
+   _store.read → _package → _normalize: the stored crop → DataArray
+   _subset (on read): mask outside/inside a geometry / extract points
+   one variable → DataArray ;  several → a Dataset ;  points → (time, point)
+```
+
+The two package halves meet only at the data contract (§3): this library produces contract-shaped
+`xarray` objects; the consuming package reads them. The two never import each other.
+
+**Module map** (private, underscore-prefixed; the layout is fixed in requirements §10):
+
+| Module | Layer | Job |
+| --- | --- | --- |
+| `_endpoints` | pure | build every file path (FTP + mirror) and metadata URL |
+| `_fetch` | network | files: FTP primary + HTTPS-mirror fallback; metadata: web service; under the fetch discipline |
+| `_store` | network-adjacent | write grids to the destination directory; decide staleness without re-downloading |
+| `_package` | pure | unzip and parse a grid package |
+| `_normalize` | pure | package → `DataArray` with provenance |
+| `_subset` | pure | crop to extent, polygon mask, point extraction |
+| `__init__` | public | the API surface |
+
+---
+
+## 2. Module-by-module design
+
+For each module: its job, its key signatures, what it returns, what it deliberately does not do, and
+how it is tested. Pure-logic modules first (easiest to pin), then the network ones.
+
+### `_endpoints.py` — file paths and metadata URLs (pure)
+
+Builds every file path and metadata URL as string work, with no network. It is the one place that
+knows PRISM's path shapes: the file tree, the metadata web service, the resolution-token quirk (the
+request path uses `4km`/`800m`; filenames use `25m`/`30s`), and the corrected tree order.
+
+```python
+def ftp_grid_path(element: str, date: str, res: str = "800m", region: str = "us",
+                  dataset: str = "an") -> str: ...        # primary: the FTP tree path (time series)
+def mirror_grid_url(element: str, date: str, res: str = "800m", region: str = "us",
+                    dataset: str = "an") -> str: ...      # fallback: the same tree path on the HTTPS mirror
+def ftp_normals_path(element: str, period: str, timestep: str,
+                     res: str = "800m", region: str = "us") -> str: ...   # normals, same tree
+def mirror_normals_url(element: str, period: str, timestep: str,
+                       res: str = "800m", region: str = "us") -> str: ...
+def releasedate_url(element: str, date: str, res: str = "800m", region: str = "us",
+                    *, date2: str | None = None, as_json: bool = False) -> str: ...   # web service (metadata)
+def gridcount_url(element: str, date: str, region: str = "us") -> str: ...  # web service; no res segment
+```
+
+- **The FTP path and the mirror URL are the same tree path under two prefixes** —
+  `ftp://prism.oregonstate.edu/…` and `https://data.prism.oregonstate.edu/…` — built from one internal
+  helper, so a fallback fetches the identical file. The metadata URLs are the separate web service
+  (`services.nacse.org`); the library never builds a `/data/get/` file URL.
+- **The tree path uses the live order**, `time_series/<region>/<dataset>/<res>/<element>/<timestep>/<year>/prism_<element>_<region>_<resToken>_<date>.zip`
+  — the `dataset` segment (`an`/`lt`, defaulting to `an`) comes **before** resolution, correcting the
+  FTP PDF, which has them the other way (the PRISM-facts section of requirements, §2). Building from
+  the PDF order returns a `550 No such file or directory`, so this is pinned here and tested.
+- `date` is `YYYYMMDD` / `YYYYMM` / `YYYY` for the time series; the normals `period` uses the 2020
+  placeholder year (`20200501` / `202005` / `2020`) and `timestep` is `daily` or `monthly`.
+- **Validation belongs here:** an unrecognized element, region, or resolution raises rather than
+  building a doomed path (the never-default rule). Date-range and timestep validity are checked too.
+- **Returns:** an FTP path, an HTTPS-mirror URL, or a metadata URL — all strings.
+- **Does not:** touch the network; know anything about the store or decoding.
+- **Tested:** pure string assertions — every documented file path and metadata URL (including a check
+  that the tree path puts `dataset` before `res`, matching the live tree, not the PDF, and that the
+  FTP path and mirror URL resolve to the same file), and the cases that should raise an error (an
+  unknown element, region, or resolution).
+
+### `_package.py` — unzip and parse (pure)
+
+Turns the downloaded `.zip` bytes into a parsed, in-memory object. It leaves the COG bytes encoded;
+turning them into an array is `_normalize`'s job (below).
+
+```python
+@dataclass(frozen=True)
+class GridPackage:
+    tif: bytes                       # the COG raster, still encoded
+    info: dict[str, str]             # .info.txt KEY: value lines, values verbatim
+    stations: list[StationRow] | None  # .stn.csv rows, or None when absent (daily/annual normals)
+    fgdc_xml: str                    # .xml — carries units and the normals period
+    filename: str                    # the package filename (resolution token, date token)
+    ancillary: dict[str, bytes]      # .prj, .stx, .tif.aux.xml, kept as provenance
+
+def parse_package(zip_bytes: bytes, *, filename: str) -> GridPackage: ...
+```
+
+- Reads `PRISM_DATASET_TYPE` **verbatim** (it is a compound token — `an91/r2112`, or for normals
+  `an91/r2207h, normals/9120.b`; solar normals carry no `normals` segment, so the token is not used
+  to *detect* a normal — the `_avg_30y` filename and the `/normals/` path are).
+- Handles the normals differences: no version fields; `.stn.csv` present only on the monthly normal.
+- A package missing its `.tif` or its expected ancillary files raises `MalformedPackage` (§5).
+- **Returns:** a `GridPackage` (the dataclass above) — the raw COG bytes plus the parsed metadata.
+- **Does not:** open the raster, hit the network, or apply units/CRS.
+- **Tested:** against synthetic fixture packages (a hand-built zip), for both the time-series and
+  normals shapes.
+
+### `_normalize.py` — package → `DataArray` (pure)
+
+Decodes the COG and attaches everything the contract requires. This is where the output shape and the
+provenance attributes are set.
+
+```python
+def to_dataarray(pkg: GridPackage, *, fetch_datetime: datetime,
+                 release_date: str | None, grid_count: int | None,
+                 provisional_cutoff: str | None) -> xr.DataArray: ...
+def stack_time(grids: Sequence[xr.DataArray]) -> xr.DataArray: ...     # a range → (time, y, x)
+def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset: ...       # several variables → Dataset
+```
+
+- Opens the COG with `rioxarray`, so CRS, coordinates, and the nodata value all come from the raster
+  itself; the nodata cells become `NaN` (PRISM's COGs declare their nodata as `-9999` — verified on
+  every probed grid, probes/findings.md §0 and requirements §3 — but the library reads it from the
+  raster rather than hardcoding it). Then it sets `units` from the per-element units map (if the element isn't in the
+  map, it raises an error instead of guessing a unit).
+- Stamps the provenance attributes — for a time-series grid: `units`, `prism_element`, `prism_region`,
+  `prism_resolution`, `prism_release_date`, `prism_grid_count`, `prism_provisional_cutoff`,
+  `prism_dataset_type`, `prism_day_definition`, `fetch_datetime`, `content_sha256`,
+  `prism_climate_version` (the §3 table is the authoritative list of each and where it comes from). Normals get the `prism_normals_period` /
+  `prism_normals_version` variant, with the period read from the FGDC `.xml` rather than a `.info.txt`
+  field.
+- **Output shape `(time, y, x)` — confirmed in review.** A single grid is `time`-length 1; `stack_time`
+  concatenates a range along `time`; `to_dataset` combines variables, putting shared attributes on
+  the `Dataset` and per-variable attributes (units, element, release date, grid count, dataset type,
+  hash) on each member (§3, §7).
+- **Returns:** an `xarray.DataArray` for one grid; `to_dataset` returns an `xarray.Dataset`.
+- **Does not:** compute anything (no GDD, no aggregation), subset, or fetch.
+- **Tested:** contract checks — dims, `units`, `NaN` handling, every provenance attribute — against
+  fixtures, at both resolutions and for more than one variable.
+
+### `_subset.py` — spatial operations (pure)
+
+Runs at two moments, both local: cropping a grid **to the destination extent as it is fetched**, and
+masking or extracting **on read**. It never re-fetches.
+
+```python
+def bbox_of(geometry: GeometryInput, *, buffer: float | None = None
+            ) -> tuple[float, float, float, float]: ...                    # union → bbox (+ buffer)
+def crop_bbox(da: xr.DataArray, bbox: tuple[float, float, float, float]) -> xr.DataArray: ...  # at fetch
+def mask_geometry(da: xr.DataArray, geometry: BaseGeometry, *, mode: MaskMode) -> xr.DataArray: ...  # on read
+def extract_points(da: xr.DataArray, points: Sequence[PointInput], *,
+                   ids: Sequence[str] | None = None, crs: str = "EPSG:4326") -> xr.DataArray: ...  # → (time, point)
+```
+
+- **`bbox_of` computes the fetch extent.** It unions the input geometry — a polygon, multipolygon, a
+  list of them, or a point (points are degenerate polygons) — and returns its bounding box plus a
+  small **buffer** (`buffer=None` in the signatures means half a cell, so a point or edge exactly on a
+  cell boundary is not lost to a rounding hair; pass `0.0` to disable it). `crop_bbox` crops a decoded
+  grid to that box; this is what runs at fetch time so the store keeps only the destination's area, not
+  full CONUS (the flow figure, §1).
+- **`mask_geometry` runs on read.** `mode="outside"` sets cells outside the geometry to `NaN`, so the
+  result follows the polygon's own boundary rather than its bounding box; `mode="inside"` cuts a hole.
+  Both vectorize over a multipolygon or a list of geometries the same way (`rioxarray`/`shapely`). A
+  raster is always rectangular, so a mask fills cells with `NaN`; it never shrinks the grid.
+- **`extract_points` returns `(time, point)`.** It takes one or more points and returns the
+  **nearest-cell** value on every date — no interpolation, which would invent a value PRISM never
+  modeled. It adds the two things that otherwise go silently wrong: the **CRS transform** (points
+  default to lon/lat, `EPSG:4326`), and **flagging points outside the grid** — their value is `NaN`,
+  but so is ocean, so the ids are named in an attribute rather than merged with real missing data. The
+  result's coordinates carry both the requested lon/lat and the actual cell centres, so the snap is
+  inspectable.
+- **Returns:** a contract-shaped `DataArray` (a `(time, point)` array from `extract_points`); output
+  keeps the CRS and the provenance attributes.
+- **Does not:** aggregate (zonal statistics are the caller's job), interpolate, or reproject beyond
+  exposing the CRS.
+- **Tested:** a small known grid, asserting the crop window and the buffer; the polygon mask using an
+  **irregular polygon (a real geojson), not a rectangle**, so cells outside it come back `NaN`, in
+  both `outside` and `inside` modes; and that `extract_points` returns the nearest cell (never an
+  interpolation), flags a point off the grid, and accepts a point as `lon`/`lat` and as a shapely
+  `Point`.
+
+### `_fetch.py` — file transport (FTP primary, HTTPS-mirror fallback) and metadata (network)
+
+The only module that makes network calls. Files come over FTP, with the HTTPS mirror as the fallback;
+the web service is metadata-only. Every rule in the fetch-discipline section (requirements §6) lives
+here.
+
+```python
+class FtpTransport:                         # one anonymous control connection, reused across a run
+    def __enter__(self) -> "FtpTransport": ...
+    def retr(self, path: str) -> Fetched: ...          # one file; opens a fresh passive data connection
+    def __exit__(self, *exc) -> None: ...
+
+def fetch_mirror(url: str, *, timeout: float = 120.0) -> Fetched: ...       # one file over the HTTPS mirror (fallback)
+def fetch_metadata(url: str, *, timeout: float = 60.0) -> str: ...          # releaseDate / gridCount (web service)
+```
+
+- **FTP is the primary path.** `FtpTransport` opens one anonymous, passive-mode control connection to
+  `prism.oregonstate.edu` (identified by a role address as the login password) and **reuses it across
+  a run**; each `retr` opens a fresh passive data connection for one file. FTP has **no
+  bulk/directory download**, so a range is a loop of `retr` calls (the range-fetch requirement, F2),
+  not a folder pull.
+- **The HTTPS mirror is the fallback.** When an FTP connection can't be opened, `fetch_mirror` does a
+  plain GET of the same file from `data.prism.oregonstate.edu` (the mirror URL from `_endpoints`).
+  Same tree, same bytes, no per-file cap — so there is no rate-limit refusal to detect and no
+  `RateLimitRejection`; the library never touches the web service's file endpoint.
+- **Metadata stays on the web service.** `fetch_metadata` hits releaseDate/gridCount at
+  `services.nacse.org` and never downloads a file.
+- **Politeness, not a throttle.** Neither file path has a per-file cap, but PRISM blocks by IP, so
+  pace and stay serial on both; back off (exponential) on 5xx/timeouts (the mirror) and transient FTP
+  errors; never retry in a tight loop. Identify on every request — `User-Agent` on the HTTPS calls,
+  the role address as the FTP password.
+- **Normals ride the same paths.** A normal is fetched by `retr` (or `fetch_mirror` on fallback) from
+  the normals tree path, exactly like a time-series grid.
+- **Resumable range:** a range fetch is a loop over dates, and each date checks the store first — so
+  after an interruption the dates already written are skipped and the loop resumes at the first
+  missing date. The manifest is the progress marker; nothing separate records it.
+- **Returns:** a `Fetched` (the raw `.zip` bytes, the filename, and the status) for a file;
+  `fetch_metadata` returns the response text.
+- **Does not:** decode, crop, decide staleness, or parallelize by default. (The write path —
+  package → normalize → crop → store — is sequenced by the `__init__` orchestration, not by `_fetch`;
+  see the flow figure in §1.)
+- **Tested:** the tests swap the real FTP and HTTPS calls for stand-ins that return prepared
+  responses, so they run offline — checking that one `FtpTransport` serves many `retr`s, that the
+  mirror fallback fetches the same file when FTP is unavailable, and that an interrupted range re-run
+  fetches only the dates still missing. Never against the live service.
+
+### `_store.py` — the destination directory and its manifest (network-adjacent)
+
+The primary interface, and where the FTP swap changed the design most. Over FTP a miss costs latency,
+not the ability to fetch a grid today, so the store is an ordinary convenience — a directory the user
+controls — not a mandatory cache. But which grid *vintage* it serves still changes a user's numbers,
+so staleness is still decided without re-downloading.
+
+```python
+GridKey = tuple[str, str, str, str, str]    # (element, region, resolution, date, dataset_type)
+
+@dataclass
+class ManifestEntry:
+    dataset_type: str               # PRISM_DATASET_TYPE, verbatim
+    content_sha256: str             # hash of the FULL downloaded .tif (before cropping) — provenance
+    release_date: str | None
+    grid_count: int | None
+    provisional_cutoff: str | None  # the stable/provisional cutoff when fetched — keeps the flag re-evaluable (§3)
+
+@dataclass
+class Manifest:
+    region: str
+    resolution: str
+    geometry: dict                  # GeoJSON — the one extent this destination covers (F5)
+    entries: dict[GridKey, ManifestEntry]
+
+class Store:                        # a directory on disk; open() reads its manifest
+    def has(self, key: GridKey) -> bool: ...
+    def read(self, key: GridKey) -> GridPackage: ...         # the cropped .tif + its ancillary files
+    def write(self, key: GridKey, pkg: GridPackage, *, content_sha256: str,
+              release_date: str | None, grid_count: int | None,
+              provisional_cutoff: str | None) -> None: ...
+    def remove(self, *, dates=None, elements=None) -> list[GridKey]: ...
+```
+
+- **A directory of cropped grids plus one `manifest.json`.** Each grid is stored cropped to the
+  destination extent (the flow figure, §1), with its ancillary files kept as provenance (the
+  preserve-ancillary-files requirement, F7). No
+  eviction, no size limits, no SQLite index — those are deferred (requirements §9). The format that
+  was an open call is settled by the FTP swap: the plainest thing that works, so a concrete `Store`
+  replaces the pluggable `CacheBackend` protocol the HTTP design carried.
+- **The content hash is of the *full downloaded* `.tif`, computed before cropping**, so
+  `content_sha256` still identifies the exact source grid even though the stored raster is the crop —
+  keeping the provenance attr meaning what the data contract (§3) says it means. Two consequences to
+  state plainly: it **can't be recomputed from what's on disk** (the stored `.tif` is the crop, so the
+  hash is a source-identity claim, not a checksum of the file), and the kept `.stx` / `.tif.aux.xml`
+  statistics describe the **full source grid, not the crop**.
+- **One geometry per destination.** The manifest records the extent as GeoJSON, fixed at the first
+  fetch and inherited by later ones; a different area is a different destination. The per-grid key
+  carries no spatial component because every grid in the destination shares that one extent.
+- **Freshness is decided by the `releaseDate` service, never by re-downloading:** compare a stored
+  grid's release date against the live one; a grid that meets the stable definition (grid count maxed,
+  release date settled) is not re-fetched. **Reading from the store touches no network**; a version
+  check may.
+- **`is_provisional`** is derived from the manifest, so a user can ask which stored grids may still move.
+- **No session state.** `open(dest)` reads the manifest and returns a handle indistinguishable from
+  the one a fetch returned (`__init__`, below), so a long-running process and a fresh one never
+  disagree about what the destination holds.
+- **Returns:** `Store.read` returns a `GridPackage` (the cropped grid and its ancillary files);
+  `Store.has` a bool.
+- **Tested:** a stored grid is served with no network call (the test asserts the network stand-in was
+  never touched); the staleness check re-fetches only when a stubbed `releaseDate` has advanced; a
+  grid written then read comes back identical; and the manifest round-trips its geometry and release
+  dates.
+
+### `__init__.py` — the public surface
+
+The API sketched in requirements §7, finalized. A **fetch defines a destination** — an area plus
+dates written to a directory — and everything else reads from that destination handle. Type aliases
+keep the signatures short:
+
+```python
+GeometryInput = BaseGeometry | Sequence[BaseGeometry] | str | Path | GeoDataFrameLike
+PointInput    = tuple[float, float] | Point
+MaskMode      = Literal["outside", "inside"] | None
+
+def fetch(dest: str | Path, *, element: str, dates: str | Sequence[str],
+          geometry: GeometryInput, res: str = "800m", region: str = "us",
+          dataset: str = "an", buffer: float | None = None,
+          replace: bool = False) -> "Destination": ...
+def open(dest: str | Path) -> "Destination": ...      # read the manifest for a local destination directory
+def provisional_boundary(element: str, *, res: str = "800m", region: str = "us") -> str: ...
+
+class Destination:
+    geometry: BaseGeometry                            # what this destination covers (from the manifest)
+
+    def fetch(self, *, element: str, dates: str | Sequence[str],
+              replace: bool = False) -> "Destination": ...        # extend; geometry inherited
+    def fetch_normals(self, *, element: str, timestep: str, period: str) -> "Destination": ...
+
+    def to_dataarray(self, element: str, *, geometry: GeometryInput | None = None,
+                     mask: MaskMode = None) -> xr.DataArray: ...   # one variable
+    def to_dataset(self, elements: Sequence[str], *, geometry: GeometryInput | None = None,
+                   mask: MaskMode = None) -> xr.Dataset: ...       # several variables
+    def extract_points(self, points: Sequence[PointInput], *, ids: Sequence[str] | None = None,
+                       crs: str = "EPSG:4326") -> xr.DataArray: ...            # (time, point)
+
+    def release_info(self, *, start: str, end: str) -> list[ReleaseInfo]: ... # HTTP metadata, no grid download
+    def remove(self, *, dates=None, elements=None) -> list[GridKey]: ...      # returns what it removed
+    def destroy(self) -> None: ...                                            # remove the whole destination
+```
+
+- **A fetch defines the extent, not a mask.** `fetch` unions `geometry`, takes its bounding box plus
+  `buffer`, crops each grid to that box, and writes it (the store, above; the fetch-defines-extent
+  requirement, F5). It does **not** mask by
+  default — the stored raster is the rectangle, so a mask nobody planned at fetch can still be applied
+  on read.
+- **`geometry` is required, and set once.** It is stored in the manifest and inherited by later
+  `Destination.fetch` calls; it may **not** be re-passed to `fetch`, because comparing two geometries
+  for equality is unreliable (vertex order, winding, a CRS round-trip in the last decimal). A different
+  area is a different destination. `geometry=` accepts a shapely object or a sequence of them, a path
+  to GeoJSON, or anything duck-typing as a GeoDataFrame (it has `.geometry` and `.crs`); ids come from
+  `id_field=` for a path or a parallel `ids=` for shapely objects, and passing both raises.
+- **One variable vs. several.** `to_dataarray` returns a `DataArray` (PRISM's atomic product);
+  `to_dataset` assembles several variables that share the grid into a `Dataset`, with per-variable
+  provenance on each member (§3, §7). Elements are **required** — a default set would bake a use-case
+  assumption into a general-purpose library.
+- **Masking is a load-time enum**, `mask="outside" | "inside" | None`, optionally against a different
+  `geometry` than the fetch extent — one enum with no invalid combination, rather than two booleans
+  that only make sense together. A geometry wider than the stored extent raises rather than silently
+  returning less.
+- **`replace=True`** re-fetches grids PRISM has re-released (a version bump); it is atomic per grid, so
+  a half-finished replacement never leaves a date missing entirely.
+- **`open` on a remote URI is read-only.** Building a destination locally, publishing it to object
+  storage, and opening it read-only from a URI is a deferred capability (requirements §9); the library
+  never writes to a remote store, so a remote handle raises on `fetch`/`remove`/`destroy`.
+- **Configuration and concurrency.** The `Destination` *is* the configured object — there is no
+  separate `Client`. Pacing and the anonymous-FTP identity are set by argument, with an environment
+  variable only for a default destination root; the surface is **sync-only** for 0.1, since the
+  serial, paced discipline discourages parallelism anyway.
+
+---
+
+## 3. The data contract, in code
+
+The contract (requirements §3) is the whole interface to the consuming package; it must be produced
+identically every time. Each output is an `xarray.DataArray` with dims `(time, y, x)` for a grid
+(`(time,)` for one extracted point, `(time, point)` for several), `NaN` for missing, coordinates
+carrying the CRS, and the provenance attributes below.
+
+**Where each provenance value comes from:**
+
+| attr | source |
+| --- | --- |
+| `units` | the per-element units map in `_normalize` (never inferred) |
+| `prism_element`, `prism_region`, `prism_resolution` | the request |
+| `prism_release_date` | the `releaseDate` service (stored in the manifest) |
+| `prism_grid_count` | the `gridCount` service (not the package field) |
+| `prism_provisional_cutoff` | the stable/provisional cutoff date when fetched — stored so a `provisional` flag stays re-evaluable (requirements §3, F4) |
+| `prism_dataset_type` | `PRISM_DATASET_TYPE` from `.info.txt`, verbatim |
+| `prism_day_definition` | the constant `"24h ending 1200Z on the labeled date"` |
+| `fetch_datetime` | set at retrieval |
+| `content_sha256` | hash of the full downloaded `.tif` bytes (before cropping) |
+| `prism_climate_version` | the package version |
+
+**Units map** (requirements §2): `ppt` → `mm`; `tmin`/`tmax`/`tmean`/`tdmean` → `degC`; `vpdmin`/
+`vpdmax` → `hPa`; the solar normals → `MJ m-2 day-1`, and `soltrans` → dimensionless. An element not
+in the map raises.
+
+**Normals variant:** drop `prism_release_date`, `prism_grid_count`, and `prism_provisional_cutoff`;
+add `prism_normals_period` (from the `.xml`) and `prism_normals_version` (from `PRISM_DATASET_VERSION`).
+`prism_dataset_type`
+stays the verbatim compound token.
+
+**`Dataset` attribute placement** (§7): because units and provenance differ per variable, they live
+on each member `DataArray`; only the facts shared by every variable in the set — region, resolution,
+date, day definition, package version, fetch time — go on the `Dataset`.
+
+**Provenance survives a subset.** `crop_bbox`, `mask_geometry`, and `extract_points` carry the
+attributes through unchanged; the transform functions copy attributes explicitly rather than relying
+on xarray's attribute handling, which drops them under many operations.
+
+---
+
+## 4. Version awareness and staleness
+
+- **`provisional_boundary`** returns the newest data date currently at the maximum grid count — one
+  `releaseDate` range walk finds it. Anything after it is provisional. The boundary is a queried date,
+  not a hardcoded window.
+- **`release_info`** returns, per date, the release date, the grid count (1–8), and a `provisional`
+  flag, all from one `releaseDate` range call — so a consumer decides when to re-fetch without
+  downloading a grid.
+- **Store staleness** compares a stored grid's release date against the live one; if it has advanced
+  (a re-model, or a bulk reprocess of an already-stable grid), the grid is re-fetched. The grid count
+  classifies provisional vs. stable; the release date detects a re-release.
+- **Normals do not participate.** They carry no grid count and no release date, so there is nothing
+  to poll; a stored normal is used as-is, and its recorded version is how a later vintage is noticed.
+
+---
+
+## 5. Error handling
+
+Every failure raises a clear, typed error that names what was requested; the library never returns an
+empty grid, a placeholder, or an all-`NaN` array in place of data it could not fetch.
+
+```
+PrismClimateError
+├── TransientError            # worth a backed-off retry
+│   └── (5xx / timeout wrappers)
+└── PermanentError            # do not retry
+    ├── DateOutOfRange        # daily < 1981, or monthly/annual < 1895
+    ├── GridUnavailable       # no grid for the date, or absent after retries — the terminal case
+    ├── UnknownElement / UnknownRegion / UnknownResolution
+    └── MalformedPackage      # missing .tif or ancillary files
+```
+
+- The transient/permanent split tells a caller whether a retry is even sensible.
+- `GridUnavailable` is the distinct **terminal "unavailable after retries"** error, so a caller can
+  decide how to handle a gap — gap tolerance and imputation are the caller's concern, not the
+  library's — and the library never returns an empty grid in its place.
+- **File-transport failures map onto the same taxonomy.** A `550 No such file or directory` (FTP) or a
+  `404` (the HTTPS mirror) for a date PRISM hasn't published is `GridUnavailable`; a dropped connection
+  or timeout is a `TransientError`. There is **no `RateLimitRejection`** — the library never downloads
+  from the rate-limited web-service file endpoint (§2), so that refusal cannot occur.
+
+---
+
+## 6. Testing strategy
+
+- **The split.** Pure-logic unit tests (`_endpoints`, `_package`, `_normalize`, `_subset`) need no
+  network. Network tests swap the real FTP and HTTPS calls for offline stand-ins: store-behavior tests
+  assert a served grid never hits the network and that staleness logic is correct against a stubbed
+  `releaseDate`; fetch tests check FTP connection reuse across many `retr`s, that the mirror fallback
+  fetches the same file when FTP is unavailable, and that a range resumes at the first missing date.
+  The day-boundary test is a format check that a decoded grid stamps `prism_day_definition` and keeps
+  PRISM's own date label.
+- **The synthetic fixture builder.** A helper hand-builds a tiny but valid grid package — a small
+  `.tif` plus a real `.info.txt`, `.stn.csv`, and `.xml`, zipped — so the transform layer is tested
+  with no live service and no committed PRISM grid. It builds both the time-series and normals shapes.
+- Fixtures cover **both resolutions** (4km and 800m differ in size, and 800m is the native model
+  output while 4km is upscaled) and **more than one variable** (units differ), so the tests exercise
+  the real shape rather than a single case.
+- **CI runs everything here, offline.** Anything that needs the live service stays a probe, never a
+  test.
+- **This section is the plan and the fixtures; the detailed list of tests for each module is still a
+  conversation** held when that module is built (the primary review gate in `CLAUDE.md`).
+
+---
+
+## 7. Design decisions
+
+**Resolved (2026-08-27):**
+- **Single vs multiple variables.** One variable returns a `DataArray`, several return a `Dataset` —
+  now via two methods on the destination handle, `to_dataarray` / `to_dataset` (§2), rather than one
+  overloaded call. Rationale: a single-variable grid is PRISM's atomic product (one variable per
+  request and package), so the `DataArray` is the natural atom and the contract type, carrying its own
+  units and provenance; fetching several variables that share a grid is common, and a `Dataset`
+  assembles them losslessly; and two methods, each with a single return type, read more clearly than
+  one whose return type depends on its argument. Two consequences the design honours: **(a)** units
+  and per-variable provenance (element, release date, grid count, dataset type, hash) live on each
+  member `DataArray`; only the shared facts (region, resolution, date, day definition, package
+  version, fetch time) go on the `Dataset`. **(b)** A multi-variable fetch is several downloads —
+  **store** each as it succeeds and raise naming any that fail; **never** return a partial `Dataset`.
+  Variables are required (no default): defaulting to particular variables would bake a use-case
+  assumption into a general-purpose library.
+
+**Resolved (2026-08-29) — the FTP swap:**
+- **FTP transport, no mandatory cache.** Grids come over anonymous FTP; the store is a user-managed
+  destination directory, not a mandatory cache (requirements §9, "Decisions on record", and
+  probes/findings.md §5). The twice-per-day rate limit stops driving the architecture, which is
+  what reshaped `_fetch`, `_store`, `_subset`, and the public API above.
+- **Store format — a directory of cropped grids plus one `manifest.json`.** This settles the
+  cache-format question: with no mandatory cache there is no case for a SQLite index, so the plainest
+  thing wins; eviction, size limits, and an index are deferred (requirements §9).
+- **API shape — the destination handle.** The old "`Client` object vs. module-level functions"
+  question resolves to a single answer: module-level `fetch`/`open` return a `Destination` that *is*
+  the configured object (§2). Configuration is by argument, with an environment variable only for a
+  default destination root; the surface is sync-only for 0.1, since the serial, paced fetch discipline
+  discourages parallelism anyway.
+
+**Resolved by review:**
+- **Output shape.** Confirmed `(time, y, x)` (requirements §9, "Decisions on record"), so the code is written to it.
+
+**Decided, built later (not an open question — an approach to implement):**
+- **Pinned regression values.** *Approach:* pin a few decoded values from a fixture grid as expected
+  outputs, so any change that alters numbers fails a test and forces a deliberate `### Changed
+  numerics` changelog entry (the versioning policy). The pins are updated only when a change is
+  intended — which is the point.
+
+---
+
+## 8. Build order
+
+Inside-out, from requirements §11, each module landing with its tests behind the step where we agree
+on the list of tests before writing them:
+
+1. **`_endpoints`** — pure, cheap, no downloads; pins the FTP path and URL shapes first.
+2. **`_fetch` + `_store`** — the FTP grid transport and the destination directory, with the HTTP
+   `releaseDate`/`gridCount` version logic early (the metadata is cheap, no big downloads).
+3. **`_package`** — unzip and parse, against synthetic fixtures.
+4. **`_normalize`** — the contract in code; where the output-shape decision lands.
+5. **`_subset`** — crop-to-extent, polygon mask, point extraction.
+6. **`test_day_boundary`** — the format check, once the decode path exists.
+
+The public API in `__init__` is assembled as the modules land. A minimal, tested `0.1.0` — enough of
+this path to fetch, decode, and store one grid correctly — is what claims the name; the fuller surface
+follows.
