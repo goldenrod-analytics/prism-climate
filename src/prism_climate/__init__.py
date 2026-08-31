@@ -106,12 +106,20 @@ _NODATA = -9999.0
 
 @dataclass(frozen=True)
 class ReleaseInfo:
-    """Per-date version awareness (F4): release date, grid count, and the provisional flag."""
+    """Version awareness for one grid (F4): its live release date, grid count, and two flags.
 
+    ``provisional`` — the grid is still on the version climb (grid count below the maximum for its
+    timestep). ``stale`` — PRISM's live release date has advanced past the one stored for this grid,
+    so a stored copy is out of date; ``None`` when this grid is not in the store (a query for a date
+    you haven't fetched) and there is nothing stored to compare against.
+    """
+
+    element: str
     data_date: str
     release_date: str
     grid_count: int
     provisional: bool
+    stale: bool | None = None
 
 
 # --- the file+metadata fetcher (injectable for offline tests) -------------------------------
@@ -436,31 +444,66 @@ class Destination:
         single = len(list(points)) == 1
         return extract_points(da, points, ids=ids, crs=crs, single=single)
 
-    def release_info(self, *, element: str, start: str, end: str) -> list[ReleaseInfo]:
-        """Per-date release date, grid count, and provisional flag — HTTP metadata, no download.
+    def release_info(
+        self,
+        *,
+        element: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> list[ReleaseInfo]:
+        """The live version status of grids — release date, grid count, and the provisional/stale
+        flags — from the releaseDate service (HTTP metadata, no grid download; F4/§5).
 
-        ``element`` is required (a destination may hold several variables).
+        With no arguments, reports **every grid in the destination** — the grids you hold, one
+        ``releaseDate`` range call per element. Pass ``element`` to scope it to one variable. Pass
+        ``start``/``end`` to query an explicit date range instead: that form reports **every date in
+        the range**, including ones you have not fetched (those come back with ``stale=None``, since
+        there is nothing stored to compare). The ``stale`` flag marks a stored grid PRISM has
+        re-released since you fetched it: filter with
+        ``[r for r in nm.release_info() if r.stale]`` to find what to re-fetch (with
+        ``fetch(..., replace=True)``).
         """
-        url = _endpoints.releasedate_url(
-            element, start, res=self._store.resolution, region=self._store.region, date2=end
-        )
-        records = _parse_release_records(_metadata(self._get_fetcher(), url))
-        return [
-            ReleaseInfo(
-                data_date=r.data_date,
-                release_date=r.release_date,
-                grid_count=r.grid_count,
-                # the maximum is per timestep (8 daily, 7 monthly, §2) — derived, not hardcoded.
-                provisional=is_provisional(r.grid_count, _timestep_of(r.data_date)),
+        explicit = start is not None and end is not None
+        elements = [element] if element else self._stored_elements()
+        out: list[ReleaseInfo] = []
+        for elem in elements:
+            span = self._release_span(elem, start, end)
+            if span is None:
+                continue  # nothing stored for this element and no explicit range
+            lo, hi = span
+            # When the range comes from the manifest, we only care about the grids actually stored;
+            # the walk may span many dates between them (one call is cheaper than many), but the
+            # result is filtered to what is held. An explicit range reports every date it covers.
+            stored_dates = None if explicit else {k[3] for k in self._store.keys() if k[0] == elem}
+            records = _walk_release_dates(
+                self._get_fetcher(), elem, self._store.resolution, self._store.region, lo, hi
             )
-            for r in records
-        ]
+            for r in records:
+                if stored_dates is not None and _digits(r.data_date) not in stored_dates:
+                    continue
+                stored = self._stored_release_date(elem, r.data_date)
+                out.append(
+                    ReleaseInfo(
+                        element=elem,
+                        data_date=r.data_date,
+                        release_date=r.release_date,
+                        grid_count=r.grid_count,
+                        # the maximum is per timestep (8 daily, 7 monthly, §2) — derived.
+                        provisional=is_provisional(r.grid_count, _timestep_of(r.data_date)),
+                        # stale only means something for a grid we actually hold.
+                        stale=is_stale(stored, r.release_date) if stored else None,
+                    )
+                )
+        return out
 
     def provisional_grids(self, *, element: str | None = None) -> list[GridKey]:
-        """Which stored grids are still provisional — derived from the manifest, no network (§5).
+        """Which stored grids hold a provisional *version* — from the manifest, no network (§5).
 
-        A grid is provisional while its stored grid count is below the maximum for its timestep
-        (8 daily / 7 monthly). Pass ``element`` to limit the check to one variable.
+        Reports whether the version **on disk** is provisional: its grid count (captured in the
+        manifest at fetch) is below the maximum for its timestep (8 daily / 7 monthly). This is a
+        fact about the bytes you hold, fixed at fetch — distinct from ``release_info``, which asks
+        PRISM for the *current* status (the two diverge once PRISM re-releases a grid). Pass
+        ``element`` to limit the check to one variable.
         """
         return [
             key
@@ -469,36 +512,25 @@ class Destination:
             and is_provisional(self._store.entry(key).grid_count, _timestep_of(key[3]))
         ]
 
-    def stale_grids(self, *, element: str) -> list[GridKey]:
-        """Which stored grids of ``element`` PRISM has re-released since they were fetched (F4/§5).
+    def _stored_elements(self) -> list[str]:
+        """The distinct elements held in this destination, in a stable order."""
+        return sorted({key[0] for key in self._store.keys()})
 
-        Compares each stored grid's release date against the live one from the releaseDate service —
-        one ranged call, no grid download — so a consumer can decide what to re-fetch (with
-        ``fetch(..., replace=True)``). Reading the store itself still touches no network; this call
-        does.
-        """
-        dated = sorted(
-            (
-                k
-                for k in self._store.keys()
-                if k[0] == element and self._store.entry(k).release_date
-            ),
-            key=lambda k: k[3],
-        )
-        if not dated:
-            return []
-        records = _walk_release_dates(
-            self._get_fetcher(),
-            element,
-            self._store.resolution,
-            self._store.region,
-            dated[0][3],
-            dated[-1][3],
-        )
-        live = {r.data_date.replace("-", ""): r.release_date for r in records}
-        return [
-            key for key in dated if is_stale(self._store.entry(key).release_date, live.get(key[3]))
-        ]
+    def _release_span(
+        self, element: str, start: str | None, end: str | None
+    ) -> tuple[str, str] | None:
+        """The releaseDate range to walk for one element: an explicit start/end, else the min/max
+        stored date for it, else ``None`` when nothing is stored and no range was given."""
+        if start is not None and end is not None:
+            return _digits(start), _digits(end)
+        dates = sorted(k[3] for k in self._store.keys() if k[0] == element)
+        if not dates:
+            return None
+        return dates[0], dates[-1]
+
+    def _stored_release_date(self, element: str, data_date: str) -> str | None:
+        key: GridKey = (element, self._store.region, self._store.resolution, _digits(data_date))
+        return self._store.entry(key).release_date if self._store.has(key) else None
 
     # --- internals --------------------------------------------------------------------------
 
