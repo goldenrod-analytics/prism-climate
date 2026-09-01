@@ -93,6 +93,67 @@ PointInput: TypeAlias = tuple[float, float]
 MaskMode: TypeAlias = Literal["outside", "inside"] | None
 
 
+__all__ = [
+    # The entry points named in this module's docstring.
+    "fetch",
+    "fetch_normals",
+    "open",
+    "provisional_boundary",
+    "Destination",
+    # What those return or accept.
+    "ReleaseInfo",
+    "ReleaseRecord",
+    "GeometryInput",
+    "PointInput",
+    "MaskMode",
+    "GridKey",
+    "Store",
+    "Fetched",
+    # Errors and warnings a caller catches.
+    "PrismClimateError",
+    "TransientError",
+    "PermanentError",
+    "DateOutOfRange",
+    "GridUnavailable",
+    "MalformedPackage",
+    "UnknownElement",
+    "UnknownRegion",
+    "UnknownResolution",
+    "ProvenanceWarning",
+    "ReplaceWarning",
+    "AlreadyPresentWarning",
+    # Lower-level pieces, exported because they are useful on their own: the
+    # pure transforms, the decoder, and the transport a caller may want to
+    # configure or stand in for.
+    "to_dataarray",
+    "to_dataset",
+    "stack_time",
+    "parse_package",
+    "crop_bbox",
+    "mask_geometry",
+    "extract_points",
+    "bbox_of",
+    "is_provisional",
+    "is_stale",
+    "fetch_metadata",
+    "fetch_mirror",
+    "FtpTransport",
+    "DEFAULT_MIN_INTERVAL",
+]
+"""The public surface.
+
+Without this, ``dir(prism_climate)`` also returned every module and symbol this
+file imports -- ``np``, ``xr``, ``json``, ``hashlib``, ``Path``, ``Protocol``
+and two dozen more. Those were importable as ``prism_climate.np``, so they were
+public by accident: a caller could come to depend on one, and re-ordering an
+import here would break them with nothing signalling a break.
+
+Everything listed is defined in this package. Names not listed remain reachable
+by their real path; they are simply no longer part of what this package
+promises.
+"""
+
+
 class _Fetcher(Protocol):
     """The seam between the orchestration and the network — real or a test stand-in.
 
