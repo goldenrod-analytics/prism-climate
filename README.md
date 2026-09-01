@@ -113,12 +113,14 @@ written contract is their only coupling, and it is reproduced identically in bot
   `gddkit` carries these into its own output, so an accumulated result stays traceable to the
   exact grids that produced it.
 
-- **Where the provenance lives depends on shape** *(⚠ pending `gddkit` confirmation; implemented and
-  in use)*. The table is the single-grid form — scalar attributes. In a **`(time, y, x)` cube** the
-  attributes that vary per date (`prism_release_date`, `prism_grid_count`, `prism_provisional_cutoff`,
-  `prism_dataset_type`, `content_sha256`, `fetch_datetime`) become **coordinates along `time`**, read
-  as `cube["prism_release_date"]`; the invariant ones stay attributes. In a **`Dataset` of several
-  variables** those coordinates are **prefixed with the variable name**
+- **Provenance that varies per date is a coordinate; the rest are attributes.**
+  `prism_release_date`, `prism_grid_count`, `prism_provisional_cutoff`, `prism_dataset_type`,
+  `content_sha256` and `fetch_datetime` ride the `time` axis and are read per date:
+  `cube.sel(time=d)["prism_release_date"]`. This holds for **one date as for many** — a
+  one-element coordinate is still a coordinate, so a consumer never branches on how many dates it
+  asked for. The invariant facts (`units`, `prism_element`, `prism_region`, `prism_resolution`,
+  `prism_day_definition`, `prism_climate_version`) stay attributes. In a **`Dataset` of several
+  variables** the per-date coordinates are **prefixed with the variable name**
   (`tmin_prism_release_date`, …), since a `Dataset` shares one coordinate namespace.
 - **A version attribute may be absent, never a silent `None`.** If PRISM's metadata service is
   unreachable at fetch time, the grid is still delivered but `prism_release_date` /

@@ -127,14 +127,17 @@ def stack_time(grids: Sequence[xr.DataArray]) -> xr.DataArray:
     Invariant provenance (element, units, region, resolution, day definition, version) stays an
     attribute. Provenance that varies per date is promoted to a ``time``-indexed coordinate, so no
     per-date value is lost to a scalar-attribute collision.
+
+    **Promotion happens for one grid as well as many.** A single date could hold its per-date
+    provenance in a scalar attribute without collision, but then where a consumer reads
+    ``prism_release_date`` would depend on how many dates it happened to ask for -- and the
+    uniform ``cube.sel(time=d).coords[...]`` raises ``KeyError`` on the single-date case rather
+    than returning the value. That branch lands in the least-exercised path: a caller repairing
+    one revised day, which is exactly when provenance matters most. A one-element coordinate is
+    still a coordinate, so promoting always leaves one code path with nothing to get wrong.
     """
     if not grids:
         raise ValueError("stack_time needs at least one grid")
-    if len(grids) == 1:
-        # a single grid is the atomic contract shape (§3): keep its scalar provenance attributes.
-        # Promotion to time coordinates only applies once there are several dates whose per-date
-        # provenance a scalar attribute could not hold.
-        return grids[0].sortby("time")
 
     prepared = []
     for da in grids:
