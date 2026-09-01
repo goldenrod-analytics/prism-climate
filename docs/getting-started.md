@@ -87,17 +87,18 @@ Coordinates:
   * y            (y) float64 37.04 37.0 36.96 ... 31.37 31.33 31.29
   * x            (x) float64 -109.1 -109.0 -109.0 ... -103.1 -103.0 -103.0
     spatial_ref  int64 0
+    prism_release_date        (time) <U10 '2024-12-17'
+    prism_grid_count          (time) int64 8
+    prism_provisional_cutoff  (time) <U10 '2026-01-31'
+    prism_dataset_type        (time) <U10 'an91/r2112'
+    content_sha256            (time) <U64 '4f2a...'
+    fetch_datetime            (time) <U25 '2026-08-31T19:36:10+00:00'
 Attributes:
-    units:                     degC
-    prism_element:             tmin
-    prism_region:              us
-    prism_resolution:          4km
-    prism_release_date:        2024-12-17
-    prism_grid_count:          8
-    prism_provisional_cutoff:  2026-01-31
-    prism_dataset_type:        an91/r2112
-    prism_day_definition:      24h ending 1200Z on the labeled date
-    fetch_datetime:            2026-08-31T19:36:10+00:00
+    units:                  degC
+    prism_element:          tmin
+    prism_region:           us
+    prism_resolution:       4km
+    prism_day_definition:   24h ending 1200Z on the labeled date
     content_sha256:            d4a8e48165035e65...
     prism_climate_version:     0.1.0
 ```

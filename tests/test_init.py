@@ -80,9 +80,12 @@ def test_fetch_decode_crop_store_one_grid(tmp_path) -> None:
     assert da["time"].values[0] == np.datetime64("2025-05-01")
     assert da.attrs["prism_element"] == "tmin"
     assert da.attrs["units"] == "degC"
-    assert da.attrs["prism_release_date"] == "2025-05-03"
-    assert da.attrs["prism_grid_count"] == 8
-    assert da.attrs["prism_provisional_cutoff"] == "2026-01-31"  # newest count-8 date in the walk
+    # Per-date provenance is a time coordinate even for a single date, so the
+    # read is the same shape a multi-date cube needs.
+    only = da.sel(time=np.datetime64("2025-05-01"))
+    assert only.coords["prism_release_date"].item() == "2025-05-03"
+    assert only.coords["prism_grid_count"].item() == 8
+    assert only.coords["prism_provisional_cutoff"].item() == "2026-01-31"
     # cropped to the fetch area, not full fixture extent.
     assert da.sizes["x"] <= 5 and da.sizes["y"] <= 5
 

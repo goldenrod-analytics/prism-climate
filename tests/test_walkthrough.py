@@ -40,14 +40,16 @@ def test_walkthrough_happy_path(tmp_path) -> None:
         "prism_element",
         "prism_region",
         "prism_resolution",
-        "prism_release_date",
-        "prism_grid_count",
-        "prism_dataset_type",
         "prism_day_definition",
-        "content_sha256",
         "prism_climate_version",
     ):
         assert da.attrs.get(attr) not in (None, ""), attr
+
+    # Per-date provenance rides the time axis, for one date as for many, so a
+    # consumer reads it the same way whatever it asked for.
+    for coord in ("prism_release_date", "prism_grid_count", "prism_dataset_type", "content_sha256"):
+        assert coord in da.coords, coord
+        assert da.sel(time=da["time"].values[0]).coords[coord].item() not in (None, ""), coord
 
     # --- Masking to a boundary (passing a geometry crops to its bbox, then masks) ----------
     masked = nm.to_dataarray("tmin", geometry=OUTLINE, mask="outside")

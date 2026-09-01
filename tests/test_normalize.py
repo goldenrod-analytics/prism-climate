@@ -215,3 +215,43 @@ def test_missing_nodata_maps_nothing() -> None:
     values = np.arange(12, dtype="float32").reshape(3, 4)
     da = _decode(values=values, nodata=NODATA)
     assert np.isnan(da.values).sum() == 0
+
+
+def test_per_date_provenance_is_a_coordinate_for_one_grid_as_for_many() -> None:
+    """The property that makes the read uniform.
+
+    A single date could hold its per-date provenance in a scalar attribute
+    without collision -- there is only one value. But then *where* a consumer
+    finds `prism_release_date` depends on how many dates it happened to ask
+    for, and the natural uniform read raises rather than answering:
+
+        cube.sel(time=d).coords["prism_release_date"]   # KeyError when n == 1
+
+    That branch lands in the least-exercised path. A caller repairing one
+    revised day fetches exactly one date, which is precisely when provenance
+    matters most -- it is the thing being checked.
+    """
+    single = stack_time([_decode(date="20250501", release_date="2025-05-03")])
+    several = stack_time(
+        [
+            _decode(date="20250501", release_date="2025-05-03", content_sha256="1" * 64),
+            _decode(date="20250508", release_date="2025-05-10", content_sha256="2" * 64),
+        ]
+    )
+
+    for cube in (single, several):
+        assert "prism_release_date" in cube.coords
+        assert "prism_release_date" not in cube.attrs
+        value = cube.sel(time=np.datetime64("2025-05-01")).coords["prism_release_date"].item()
+        assert value == "2025-05-03"
+
+
+def test_invariant_provenance_stays_an_attribute() -> None:
+    """The other half: only what varies per date is promoted. Element and units
+    describe the whole cube and a time-indexed copy of one value per day would
+    be noise."""
+    cube = stack_time([_decode(date="20250501"), _decode(date="20250508")])
+
+    for name in ("prism_element", "units", "prism_region", "prism_day_definition"):
+        assert name in cube.attrs, name
+        assert name not in cube.coords, name
