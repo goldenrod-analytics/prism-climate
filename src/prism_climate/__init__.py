@@ -18,6 +18,7 @@ import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from datetime import date as _date
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _dist_version
 from pathlib import Path
@@ -73,6 +74,7 @@ __all__ = [
     "provisional_boundary",
     "Destination",
     "ReleaseInfo",
+    "DateInput",
     "PrismClimateError",
     "ProvenanceWarning",
     "ReplaceWarning",
@@ -91,6 +93,10 @@ __all__ = [
 GeometryInput: TypeAlias = BaseGeometry | Sequence[BaseGeometry] | str | Path
 PointInput: TypeAlias = tuple[float, float]
 MaskMode: TypeAlias = Literal["outside", "inside"] | None
+DateInput: TypeAlias = str | _date
+"""A PRISM date: a ``YYYYMMDD``/``YYYYMM``/``YYYY`` token, or a ``datetime.date``.
+
+Deliberately not ``datetime`` -- see :func:`_as_date_token`."""
 
 
 class _Fetcher(Protocol):
@@ -190,9 +196,9 @@ def fetch(
     dest: str | Path,
     *,
     element: str | Sequence[str],
-    dates: str | Sequence[str] | None = None,
-    start: str | None = None,
-    end: str | None = None,
+    dates: DateInput | Sequence[DateInput] | None = None,
+    start: DateInput | None = None,
+    end: DateInput | None = None,
     geometry: GeometryInput,
     res: str = "800m",
     region: str = "us",
@@ -206,6 +212,8 @@ def fetch(
     A fetch defines the destination's one extent (the geometry's bbox plus ``buffer``, half a cell
     by default); it does not mask. Give the dates **either** as ``dates`` — a single date or a list
     (contiguous or scattered) — **or** as a contiguous ``start``/``end`` range, but not both.
+    Dates are ``YYYYMMDD``/``YYYYMM``/``YYYY`` tokens or ``datetime.date`` objects, freely mixed.
+    A ``datetime`` is refused: a PRISM date is a label for a 12Z-bounded window, not an instant.
     ``element`` is one variable or a list; each variable is a separate download (PRISM serves one
     per file), stored as it succeeds, so a mid-fetch failure never loses the variables already on
     disk. A date already present is served from disk, not re-fetched, unless ``replace=True`` —
@@ -343,9 +351,9 @@ class Destination:
         self,
         *,
         element: str | Sequence[str],
-        dates: str | Sequence[str] | None = None,
-        start: str | None = None,
-        end: str | None = None,
+        dates: DateInput | Sequence[DateInput] | None = None,
+        start: DateInput | None = None,
+        end: DateInput | None = None,
         res: str | None = None,
         region: str | None = None,
         dataset: str = "an",
@@ -398,14 +406,15 @@ class Destination:
         return self
 
     def remove(
-        self, *, dates: list[str] | None = None, elements: list[str] | None = None
+        self, *, dates: list[DateInput] | None = None, elements: list[str] | None = None
     ) -> list[GridKey]:
         """Prune stored grids by date and/or element. Returns what it removed.
 
-        Dates may be given in any accepted form (``"2024-05-01"`` or ``"20240501"``); they are
-        normalized to the stored token form before matching.
+        Dates may be given in any accepted form (``"2024-05-01"``, ``"20240501"``, or a
+        ``datetime.date``); they are normalized to the stored token form before matching. A
+        ``datetime`` is refused here as it is everywhere else — see :func:`_as_date_token`.
         """
-        normalized = [_digits(d) for d in dates] if dates is not None else None
+        normalized = [_digits(_as_date_token(d)) for d in dates] if dates is not None else None
         return self._store.remove(dates=normalized, elements=elements)
 
     def destroy(self) -> None:
@@ -757,10 +766,41 @@ def _timestep_of(date: str) -> str:
     return "daily" if len(digits) == 8 else "monthly"
 
 
-def _as_date_list(dates: str | Sequence[str]) -> list[str]:
-    if isinstance(dates, str):
-        return [dates]
-    return list(dates)
+def _as_date_list(dates: DateInput | Sequence[DateInput]) -> list[str]:
+    if isinstance(dates, str | _date):
+        return [_as_date_token(dates)]
+    return [_as_date_token(d) for d in dates]
+
+
+def _as_date_token(value: DateInput) -> str:
+    """Accept a date token or a ``datetime.date``; refuse a ``datetime``.
+
+    A ``date`` is a label, which is what a PRISM date is: the grid tagged
+    ``20260415`` covers the 24 hours *ending* 12Z on the 15th, as
+    ``prism_day_definition`` records. In New Mexico that window runs from about
+    6am on the 14th to 6am on the 15th local, so PRISM's "15 April" is mostly
+    the local 14th.
+
+    An instant cannot become that label without a conversion this library has
+    no basis to make: ``2026-04-15T23:00-07:00`` is the 15th or the 16th
+    depending on which timezone you resolve it in. Making that choice silently
+    would undo the point of recording the day definition at all -- so it is
+    refused, with the reason.
+
+    **The ``datetime`` check must come first**: ``datetime`` subclasses
+    ``date``, so testing for ``date`` first would accept every instant and
+    truncate it.
+    """
+    if isinstance(value, datetime):
+        raise TypeError(
+            f"a PRISM date is a label, not an instant: {value!r} is a datetime. "
+            f"A grid tagged 20260415 covers the 24h ending 1200Z on the 15th "
+            f"(see prism_day_definition), so converting an instant would pick a "
+            f"day silently. Pass a datetime.date or a 'YYYYMMDD' string."
+        )
+    if isinstance(value, _date):
+        return value.strftime("%Y%m%d")
+    return value
 
 
 def _as_element_list(element: str | Sequence[str]) -> list[str]:
@@ -773,7 +813,9 @@ def _as_element_list(element: str | Sequence[str]) -> list[str]:
 
 
 def _resolve_dates(
-    dates: str | Sequence[str] | None, start: str | None, end: str | None
+    dates: DateInput | Sequence[DateInput] | None,
+    start: DateInput | None,
+    end: DateInput | None,
 ) -> list[str]:
     """Turn the caller's date arguments into a list. Exactly one of ``dates`` or ``start``/``end``.
 
@@ -786,7 +828,7 @@ def _resolve_dates(
     if dates is not None:
         return _as_date_list(dates)
     if start is not None and end is not None:
-        return _endpoints.expand_range(start, end)
+        return _endpoints.expand_range(_as_date_token(start), _as_date_token(end))
     raise ValueError("pass dates= (a date or list) or a start=/end= range")
 
 
