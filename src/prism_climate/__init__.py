@@ -15,6 +15,7 @@ import calendar
 import hashlib
 import json
 import re
+import time
 import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -168,10 +169,13 @@ class _LiveFetcher:
         ftp_factory: Callable[[], Any] | None = None,
         session: Any | None = None,
         min_interval: float = DEFAULT_MIN_INTERVAL,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._ftp_factory = ftp_factory
         self._session = session
         self._min_interval = min_interval
+        # Injectable for the same reason min_interval is: a test should not pay the backoff.
+        self._sleep = sleep
         self._transport: FtpTransport | None = None
         self._ftp_down = False
 
@@ -194,7 +198,13 @@ class _LiveFetcher:
                     return transport.retr(ftp_url)
                 except TransientError:
                     pass  # a per-file transient failure → try the mirror for this file
-        return fetch_mirror(mirror_url, session=self._session)
+                except GridUnavailable:
+                    # FTP says it is not there, after retrying. We hold a second copy of the same
+                    # tree, and the two can disagree while one is mid-update — so an absence is not
+                    # believed until both have been asked. If the mirror also lacks it, the mirror's
+                    # own GridUnavailable is what propagates.
+                    pass
+        return fetch_mirror(mirror_url, session=self._session, sleep=self._sleep)
 
     def metadata(self, url: str) -> str:
         return fetch_metadata(url, session=self._session)
@@ -202,7 +212,9 @@ class _LiveFetcher:
     def _ensure_ftp(self) -> FtpTransport:
         if self._transport is None:
             transport = FtpTransport(
-                connection_factory=self._ftp_factory, min_interval=self._min_interval
+                connection_factory=self._ftp_factory,
+                min_interval=self._min_interval,
+                sleep=self._sleep,
             )
             transport.__enter__()
             self._transport = transport

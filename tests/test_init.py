@@ -414,8 +414,21 @@ def test_mirror_fallback_when_ftp_cannot_connect() -> None:
     assert result.content == zipped.content
 
 
-def test_ftp_error_perm_is_not_masked_as_mirror() -> None:
-    # a 550 (missing grid) is terminal — it must not be silently retried on the mirror.
+def test_an_absence_on_ftp_is_confirmed_against_the_mirror() -> None:
+    """**Reverses an earlier decision.** This used to assert that a 550 was
+    terminal and "must not be silently retried on the mirror" — on the reasoning
+    that a missing grid is a fact and falling through would mask it.
+
+    That rested on 550 meaning "PRISM has no such grid". It does not: PRISM's
+    record has no gaps (findings §7), and FTP and the mirror are two copies of
+    one tree that can disagree while either is mid-update. So an absence is not
+    believed until both have been asked, and the error still raised is the
+    mirror's.
+
+    Nothing is masked — the failure still surfaces as `GridUnavailable`; it just
+    takes both copies to establish it.
+    """
+
     class FakeFTP:
         def login(self, **k) -> None: ...
         def set_pasv(self, v) -> None: ...
@@ -424,12 +437,34 @@ def test_ftp_error_perm_is_not_masked_as_mirror() -> None:
 
         def quit(self) -> None: ...
 
-    fetcher = pc._LiveFetcher(ftp_factory=lambda: FakeFTP(), min_interval=0.0)
+    class MirrorAlsoLacksIt:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def get(self, url: str, **kwargs: object):
+            self.calls += 1
+            return _Missing()
+
+    class _Missing:
+        status_code = 404
+        content = b""
+        text = ""
+        headers: dict[str, str] = {}
+
+    session = MirrorAlsoLacksIt()
+    fetcher = pc._LiveFetcher(
+        ftp_factory=lambda: FakeFTP(),
+        session=session,
+        min_interval=0.0,
+        sleep=lambda _s: None,
+    )
     with pytest.raises(pc.GridUnavailable):
         fetcher.grid(
             ftp_url="ftp://prism.oregonstate.edu/x/missing.zip",
             mirror_url="https://data.prism.oregonstate.edu/x/missing.zip",
         )
+
+    assert session.calls, "the mirror was never asked; an absence needs both copies"
 
 
 # --- Fix 1: contiguous start/end range (additive to dates=) ---------------------------------
