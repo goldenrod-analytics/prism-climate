@@ -208,11 +208,16 @@ The upper branch still carries the lower branch's pre-squash commits, and squash
 with a single new commit on `main`. So `git rebase main` still tries to replay content that has
 already landed and still conflicts on every commit of it.
 
-Replay only your own commits instead, naming the old base explicitly:
+Replay only your own commits instead, naming the old base explicitly — as a **commit**, not a
+branch name. The old base is the branch that was just merged, and merged branches are deleted
+here, so `origin/<old-base>` is gone the moment anyone runs `git fetch --prune`: naming it fails
+in exactly the situation this recipe is for, and the failure reads like a typo rather than a
+missing ref. The tip survives on the merged pull request:
 
 ```bash
 git fetch origin
-git rebase --onto origin/main <old-base-branch> <your-branch>
+OLD=$(gh pr view <lower-pr-number> --json headRefOid --jq .headRefOid)
+git rebase --onto origin/main "$OLD" <your-branch>
 git push --force-with-lease origin <your-branch>
 ```
 
