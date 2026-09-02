@@ -31,6 +31,25 @@ from ._package import GridPackage
 
 DAY_DEFINITION = "24h ending 1200Z on the labeled date"
 
+#: The **core** of the data contract: what a consumer must read to interpret the numbers at all.
+#:
+#: These are generic facts about temperature data, not facts about PRISM — a cube from any source
+#: would have to supply them, and a consumer reads them by name. `units` because a degree-day sum
+#: computed on °F is a different number; `prism_day_definition` because a sum accumulated under a
+#: 12Z-ending day and one accumulated under local midnight are different numbers too, and nothing
+#: in the array distinguishes them. The time axis is the third, and is structural rather than an
+#: attribute.
+#:
+#: Everything else this library stamps is **source-specific provenance**: it travels with the data
+#: and is carried into a consumer's own output, but the consumer never interprets it. That split is
+#: what lets the same consumer take a cube from somewhere else — a `daymet_*`-stamped array would
+#: carry different provenance and the same core.
+#:
+#: `prism_day_definition` sits in the core by function while carrying a `prism_` prefix by name.
+#: The prefix is historical, not a signal that it is pass-through; renaming it is a contract change
+#: and is deliberately not being made here.
+CONTRACT_CORE = ("units", "prism_day_definition")
+
 #: Units per element, CF spelling — set explicitly, never inferred (requirements §2, §3).
 UNITS = {
     "ppt": "mm",
@@ -248,8 +267,8 @@ def _read_period(fgdc_xml: str) -> str:
 
 
 def _require_contract(da: xr.DataArray) -> None:
-    """Refuse to ship an array missing a required contract attribute (fail loudly, §6)."""
-    for attr in ("units", "prism_day_definition"):
+    """Refuse to ship an array missing a core contract attribute (fail loudly, §6)."""
+    for attr in CONTRACT_CORE:
         if not da.attrs.get(attr):
             raise PrismClimateError(
                 f"decoded grid is missing the required contract attribute {attr!r}"

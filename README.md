@@ -80,7 +80,7 @@ services — is in
 - **No forecasting, ensembles, or trend/analog modeling** — those belong in the application.
 - **No zonal statistics, reprojection beyond a usable CRS, or plotting.**
 
-## The data contract (shared with `gddkit`)
+## The data contract
 
 `prism-climate` produces and `gddkit` consumes. The two packages never import each other; this
 written contract is their only coupling, and it is reproduced identically in both READMEs.
@@ -88,8 +88,8 @@ written contract is their only coupling, and it is reproduced identically in bot
 - **Type:** `xarray.DataArray`. Dims `(time, y, x)` for grids; `(time,)` for a single extracted
   point, `(time, point)` for several points at once.
 - **`units` attribute is required**, CF spelling (`degC` for temperature, `mm` for precipitation).
-  `gddkit` raises on missing or mismatched units rather than guessing, so this side always sets it.
-  PRISM serves °C and mm regardless of its map graphics; units are never inferred.
+  `gddkit` raises on missing or mismatched units rather than guessing; `prism-climate` always
+  sets it. PRISM serves °C and mm regardless of its map graphics; units are never inferred.
 - **Missing data is `NaN`.** No sentinel, no fill, no interpolation — gap handling is the
   consumer's job.
 - **CRS travels on the coordinates** (`rioxarray` conventions).
@@ -126,6 +126,22 @@ written contract is their only coupling, and it is reproduced identically in bot
   unreachable at fetch time, the grid is still delivered but `prism_release_date` /
   `prism_grid_count` / `prism_provisional_cutoff` are omitted (with a loud warning). Treat these three
   as *may be absent*.
+
+- **A generic core, and provenance that travels.** Two of the attributes above are the core a
+  consumer must *read* to interpret the numbers: **`units`**, because a degree-day sum computed
+  on °F is a different number, and **`prism_day_definition`**, because a sum accumulated under a
+  12Z-ending day and one accumulated under local midnight are different numbers with nothing in
+  the array to tell them apart. The time axis is the third, and is structural. These are always
+  present — the decoder raises rather than ship an array without them.
+
+  Everything else is **source-specific provenance**. It travels with the data and `gddkit`
+  carries it into its own output, but `gddkit` never interprets it. That is what lets the same
+  consumer take a cube from a different source one day: it would carry different provenance and
+  the same core. It also means the *absence* of any `prism_*` provenance field can never make an
+  array unusable — which is the answer to the may-be-absent rule above.
+
+  `prism_day_definition` is in the core by function while carrying a `prism_` prefix by name.
+  The prefix is historical; it is not a signal that the field is pass-through.
 
 ## Testing against it
 
