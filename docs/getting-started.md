@@ -109,6 +109,40 @@ Facts that vary per date ride the `time` axis as coordinates, so you read them a
 attributes. That holds for one date as for many, so nothing about the read changes with how many
 dates you asked for.
 
+## What the destination holds, and checking it is still intact
+
+The directory holds the cropped `.tif` for each grid plus every file PRISM shipped alongside
+it — the station roster, the FGDC metadata, the small GDAL sidecars — and one `manifest.json`.
+Everything but the `.tif` is stored compressed, so the grid itself stays openable straight out
+of the directory in QGIS or anything else that reads a GeoTIFF.
+
+The roster (`.stn.csv`) is large: around 1.6 MB per grid, often several times the size of a
+tightly cropped raster, because it is the national station list whatever area you asked for. It
+is real provenance — it records which stations were available to that day's model run, and it
+changes from day to day — so it is kept by default. For a long backfill where that adds up, you
+can decline it:
+
+```python
+nm.fetch(element="tmin", start="1981-01-01", end="1981-12-31", keep_station_list=False)
+```
+
+The manifest records that you declined it, so a later reader can tell it was a choice rather
+than a loss.
+
+A destination you intend to read for years can check itself:
+
+```python
+issues = nm.verify()          # [] when every stored file still matches what was written
+for issue in issues:
+    print(issue.filename, issue.problem)   # "missing" or "changed"
+```
+
+This is separate from `content_sha256`, the provenance hash on each array. That one identifies
+the file PRISM served, so it cannot tell you whether the copy on your disk is still sound —
+a truncated file matches it perfectly. `verify()` answers that question instead. It reads only
+from disk, and it is on demand rather than automatic, because re-hashing everything on every
+read is a large cost for a rare event.
+
 ## See the grid
 
 `prism-climate` doesn't draw plots — the array it hands back is a plain `xarray.DataArray`, so you
