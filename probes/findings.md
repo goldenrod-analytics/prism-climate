@@ -399,6 +399,29 @@ service and the in-package release number are **different counters**.
   caller must cap a range to the last available day (the probe now discovers that cap from this
   message and retries).
 
+**Correction (2026-09-02): the refusal has three shapes, not one.** The observation above is right
+but incomplete, and the gap was a live bug. Which shape comes back depends on how far past the
+newest published grid the requested end falls — and each one names the valid range only for the
+level that was wrong:
+
+| requested end | body |
+| --- | --- |
+| `20260902` | `Invalid date: 20260902` / `Valid day ranges for the given month are 1 to 1` |
+| `20261001` | `Invalid date: 20261001` / `Valid month ranges for the given year are 1 to 9` |
+| `20270115` | `Invalid date: 20270115` / `Valid year ranges are 1981 to 2026` |
+
+So capping the year still leaves the month unknown, and capping the month still leaves the day
+unknown. A caller has to re-ask after each correction rather than treating one as enough; the ladder
+converges in at most three, because the service names the valid range at every level.
+
+**Why it mattered.** `provisional_boundary` asks for a 420-day range ending *today*, and only the
+day form was handled. For the first day or two of every month PRISM has published nothing in the new
+month, so the **month** form comes back, the pattern misses, and the walk returns no records — which
+is indistinguishable from "no stable grids exist". It then heals itself once a day is published, so
+it fails around the 1st of each month and passes every run in between. Reported by a downstream
+integrator on 1 September 2026 as an apparent metadata outage; the service was answering in ~230 ms
+throughout.
+
 **The boundary walk (data date → grid count, as observed on 2026-08-27).** One releaseDate range
 per month across 2026 gave a clean monotonic staircase:
 

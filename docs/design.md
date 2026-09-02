@@ -627,7 +627,15 @@ one shape now, not one per grid count.
   existing `_store.is_provisional`, instead of a hardcoded 8.
 - **`provisional_boundary` caps its releaseDate range to PRISM's newest available date.** PRISM
   refuses a range that runs past the newest grid and names the last valid day in the body (§2); the
-  walk reads that and retries. The cutoff is computed **once per fetch**.
+  walk reads that and retries. The cutoff is computed **once per fetch**. **Corrected
+  2026-09-02:** PRISM writes that refusal in three shapes — day, month, and year — and only the
+  day form was handled, so a window ending in a month PRISM had not published at all returned
+  nothing. Because the walk always ends *today*, that is the state for the first day or two of
+  every month, and it healed itself once a day was published: a failure that recurred monthly and
+  passed every test run in between. Each shape names the valid range only for the level that was
+  wrong, so one correction is never enough — capping the year leaves the month unknown and capping
+  the month leaves the day unknown. The walk is therefore a **bounded loop** (at most three
+  corrections), not a single retry with a wider pattern. See `probes/findings.md` §4.
 - **Version metadata is best-effort, but loud.** All three version fields — release date, grid
   count, and provisional cutoff — behave alike: the grid download succeeds on its own (over FTP, a
   different host from the metadata web service), so a metadata outage does **not** abort the fetch.
@@ -637,6 +645,23 @@ one shape now, not one per grid count.
   post-0.1 list (requirements, "Deferred to a later release"). (This reverses an earlier "fail
   loudly, abort the fetch" choice, on the reasoning that a working file download should not be killed
   by a metadata blip, and that all three version fields should share one policy.)
+- **The warning reports what was observed; it does not name a cause.** *(2026-09-02.)* The first
+  version of this message asserted "PRISM's metadata service was unavailable", which is an
+  inference from one field being `None` — and at least three things produce that: a real outage, a
+  parse failure, or a bug in the walk. It was wrong in the first case anyone hit, and it sent the
+  reader to test a healthy network. It also named all three version fields with an "and/or"
+  regardless of which were missing, and the lookups discarded the exception that would have said
+  which. So: both lookups carry their reason back, the message names only the fields actually
+  absent, and it carries the caught exception verbatim. It also **splits by source** — release
+  date and grid count come from the per-date lookup, the cutoff from the boundary walk; they fail
+  independently and a caller may tolerate one and not the other, so they are two warnings, not one.
+- **`is_provisional` returns `bool | None`.** *(2026-09-02.)* A grid count of `None` means the
+  metadata service was unreachable at fetch, so stability is *unknown*; returning `False` made that
+  indistinguishable from settled, and a consumer deciding whether a day may still be revised would
+  skip it. `release_info` now calls through instead of branching on `None` itself, so one place
+  decides what unknown means. The trap this creates is that `not None` is `True`, so a stability
+  filter must be written `is_provisional(...) is False` — `provisional_boundary`'s filter is, and a
+  test holds it there.
 - **Version status splits along the network boundary: one offline reader, one online check.** The
   manifest already records each grid's release date and grid count at fetch, so reporting the version
   status of stored grids needs no network. `Destination.release_info()` reads it straight from the
