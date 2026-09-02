@@ -109,10 +109,29 @@ Facts that vary per date ride the `time` axis as coordinates, so you read them a
 attributes. That holds for one date as for many, so nothing about the read changes with how many
 dates you asked for.
 
-## When PRISM has no grid for a date
+## Asking for dates PRISM has not published yet
 
-PRISM's record has real gaps. A fetch attempts every date you asked for, stores everything it
-can, and then raises once at the end naming what it could not get:
+PRISM publishes about a day behind, so a range ending today reaches past the newest grid. Those
+dates are skipped rather than fetched, with a warning saying how far PRISM has got:
+
+```python
+nm.fetch(element="tmin", start="2024-05-01", end=date.today())
+# NotYetPublishedWarning: 1 of 32 requested tmin dates are not published yet and were
+# skipped: 20240601. PRISM has published through 20240531. Re-run once they are out;
+# the fetch resumes there.
+```
+
+Re-running picks them up once they exist — the fetch skips what is already on disk. Nothing is
+raised, because a date that is not out yet is early rather than missing, and a daily job should
+not take an exception every night for a normal condition.
+
+## When PRISM will not serve a date
+
+
+PRISM's daily record has no gaps — every date from 1981 onward is served, which we checked
+rather than assumed (`probes/findings.md` §7). So this is rarer than it sounds: it means a
+request built wrong, or a problem with PRISM's file tree. A fetch attempts every date you asked
+for, stores everything it can, and raises once at the end naming what it could not get:
 
 ```python
 try:
@@ -131,6 +150,10 @@ whether to impute it, stop, or record it is a judgement this library cannot make
 
 A network failure is a different thing and still stops the fetch immediately — an outage is not
 evidence that PRISM lacks a grid, and treating it as one would mark every remaining date absent.
+
+So is a *run* of dates the tree will not serve. Five in a row stops the fetch, because with no
+gaps in the record that is a fault rather than data — and finding out after 16,000 futile
+requests helps nobody. Scattered absences are still collected and reported together.
 
 ## What the destination holds, and checking it is still intact
 

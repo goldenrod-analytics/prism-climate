@@ -44,6 +44,7 @@ from ._errors import (
     GridUnavailable,
     IncompleteFetch,
     MalformedPackage,
+    NotYetPublishedWarning,
     PermanentError,
     PrismClimateError,
     ProvenanceWarning,
@@ -91,6 +92,7 @@ __all__ = [
     "DateOutOfRange",
     "GridUnavailable",
     "IncompleteFetch",
+    "NotYetPublishedWarning",
     "UnknownElement",
     "UnknownRegion",
     "UnknownResolution",
@@ -319,6 +321,12 @@ def _walk_release_dates(
 #: corrections — a range ending next year caps the year, then the month, then the day. One more
 #: than that bounds a service that never converges.
 _MAX_RANGE_CAPS = 4
+
+#: How many dates in a row may be absent before a fetch stops and calls it a fault. PRISM's record
+#: has no gaps (findings §7), so a run of absences is evidence of a systematic problem — a request
+#: built wrong, or the file tree or mirror unavailable — not of data. Isolated absences are still
+#: collected across the whole range, which is what the range behaviour is for.
+_MAX_CONSECUTIVE_ABSENT = 5
 
 _INVALID_DATE = re.compile(r"Invalid date:\s*(\d{4})(\d{2})(\d{2})")
 _VALID_DAYS = re.compile(r"Valid day ranges for the given month are\s*\d+\s*to\s*(\d+)")
@@ -659,8 +667,13 @@ class Destination:
         # one per absence. (Not "a gap in PRISM's record" — there are none, findings.md §7.)
         stored_now: list[GridKey] = []
         missing: list[GridKey] = []
+        # With gaps ruled out (findings §7), a *run* of absences is a fault rather than data — a
+        # request built wrong, or the tree or mirror down. Collecting them all would mean attempting
+        # every remaining date before saying so.
+        consecutive_absent = 0
         for element in elements:
-            for date in dates:
+            in_scope = self._published_only(element, dates, res=res, region=region)
+            for date in in_scope:
                 requested += 1
                 key: GridKey = (element, region, res, _digits(date))
                 if self._store.has(key) and not replace:
@@ -677,11 +690,22 @@ class Destination:
                 try:
                     fetched = self._fetch_bytes(ftp_url=ftp_url, mirror_url=mirror_url)
                 except GridUnavailable:
-                    # PRISM has no grid for this date. A TransientError is deliberately not caught
-                    # here: an outage is not evidence of a gap, and treating it as one would report
-                    # every remaining date as absent from the record.
+                    # The file tree would not serve this date. A TransientError is deliberately not
+                    # caught here: an outage is not evidence of an absence, and treating it as one
+                    # would report every remaining date as absent.
                     missing.append(key)
+                    consecutive_absent += 1
+                    if consecutive_absent >= _MAX_CONSECUTIVE_ABSENT:
+                        remaining = len(in_scope) - len(stored_now) - len(missing)
+                        raise GridUnavailable(
+                            f"{consecutive_absent} consecutive dates were not served, ending at "
+                            f"{element} {_digits(date)}. PRISM's record has no gaps (findings §7), "
+                            f"so a run of absences is a fault rather than data — a request built "
+                            f"wrong, or the file tree or mirror unavailable. Stopping rather than "
+                            f"attempting the remaining {remaining} dates."
+                        ) from None
                     continue
+                consecutive_absent = 0
                 record, record_reason = self._release_record(element, date, res, region)
                 release_date = record.release_date if record else None
                 grid_count = record.grid_count if record else None
@@ -747,6 +771,11 @@ class Destination:
                 "Pass replace=True to re-download.",
                 AlreadyPresentWarning,
                 stacklevel=3,
+            )
+        if requested == 0:
+            raise GridUnavailable(
+                "none of the requested dates have been published yet, so there was nothing to "
+                "fetch. PRISM runs about a day behind; re-run once they are out."
             )
         if missing:
             gaps = ", ".join(f"{key[0]} {key[3]}" for key in missing[:5])
@@ -893,6 +922,58 @@ class Destination:
 
     def _fetch_bytes(self, *, ftp_url: str, mirror_url: str) -> Fetched:
         return self._get_fetcher().grid(ftp_url=ftp_url, mirror_url=mirror_url)
+
+    def _published_only(
+        self, element: str, dates: list[str], *, res: str, region: str
+    ) -> list[str]:
+        """The requested dates PRISM has actually published, warning about any it has not.
+
+        PRISM runs about a day behind, so a range ending "today" reaches past the newest grid.
+        Those dates are early rather than missing, and treating them as missing would raise on
+        every run of a daily job — training a caller to swallow the exception that also carries
+        real faults.
+
+        The record *behind* today is complete (findings §7), so a range that ends before today
+        needs no check and does not spend a metadata call discovering that. Like every other
+        metadata read this is best-effort: if the service cannot answer, the dates are attempted
+        and an absence is reported as before.
+        """
+        today = datetime.now(UTC).date().strftime("%Y%m%d")
+        if not dates or max(_digits(d) for d in dates) < today:
+            return dates
+
+        newest = self._newest_published(element, res=res, region=region)
+        if newest is None:
+            return dates  # cannot know; try, and report whatever the tree says
+
+        early = [d for d in dates if _digits(d) > newest]
+        if not early:
+            return dates
+        warnings.warn(
+            f"{len(early)} of {len(dates)} requested {element} dates are not published yet and "
+            f"were skipped: {', '.join(_digits(d) for d in early[:5])}"
+            f"{'...' if len(early) > 5 else ''}. PRISM has published through {newest}. "
+            "Re-run once they are out; the fetch resumes there.",
+            NotYetPublishedWarning,
+            stacklevel=4,
+        )
+        return [d for d in dates if _digits(d) <= newest]
+
+    def _newest_published(self, element: str, *, res: str, region: str) -> str | None:
+        """The newest date PRISM serves for this element, or ``None`` if it will not say.
+
+        Asks the releaseDate service for today. A record means today is out; a refusal names the
+        newest valid date in its body, which is the same ladder the boundary walk reads (§4).
+        """
+        today = datetime.now(UTC).date().strftime("%Y%m%d")
+        try:
+            url = _endpoints.releasedate_url(element, today, res=res, region=region)
+            body = _metadata(self._get_fetcher(), url)
+        except (TransientError, PermanentError, GridUnavailable, ValueError):
+            return None
+        if _parse_release_records(body):
+            return today
+        return _valid_end_from_refusal(body)
 
     def _release_record(
         self, element: str, date: str, res: str, region: str

@@ -33,6 +33,19 @@ class AlreadyPresentWarning(UserWarning):
     """
 
 
+class NotYetPublishedWarning(UserWarning):
+    """A fetch asked for dates PRISM has not published yet; they were skipped, not fetched.
+
+    Not an error: PRISM runs about a day behind, so a range ending "today" routinely reaches past
+    the newest published grid. Those dates are *early*, not missing — the same request succeeds
+    once PRISM publishes them, and the fetch resumes there.
+
+    Warned rather than silent, because a partial result delivered as if it were whole is the thing
+    this library refuses everywhere else. Warned rather than raised, because raising on a normal
+    daily condition teaches a caller to swallow the exception, and then a real fault goes with it.
+    """
+
+
 class PrismClimateError(Exception):
     """Base class for every error this library raises."""
 
