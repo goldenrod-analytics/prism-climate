@@ -34,6 +34,9 @@ from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
 from . import _endpoints
+
+# Published so downstream tests can build a realistic grid instead of faking at a seam.
+from . import testing as testing
 from ._endpoints import _digits
 from ._errors import (
     AlreadyPresentWarning,
@@ -78,6 +81,7 @@ __all__ = [
     "ReleaseInfo",
     "DateInput",
     "IntegrityIssue",
+    "testing",
     "PrismClimateError",
     "ProvenanceWarning",
     "ReplaceWarning",

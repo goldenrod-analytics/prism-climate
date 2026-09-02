@@ -15,8 +15,7 @@ import pytest
 from prism_climate._errors import UnknownElement
 from prism_climate._normalize import stack_time, to_dataarray, to_dataset
 from prism_climate._package import parse_package
-
-from .fixtures import NODATA, build_grid_zip, build_normals_zip
+from prism_climate.testing import NODATA, build_grid_zip, build_normals_zip
 
 FETCH_DT = datetime(2026, 5, 2, 12, 0, tzinfo=UTC)
 
@@ -29,8 +28,8 @@ def _decode(
     provisional_cutoff: str | None = "2026-01-31",
     **kwargs,
 ):
-    zip_bytes, filename = build_grid_zip(**kwargs)
-    pkg = parse_package(zip_bytes, filename=filename)
+    zipped = build_grid_zip(**kwargs)
+    pkg = parse_package(zipped.content, filename=zipped.filename)
     return to_dataarray(
         pkg,
         fetch_datetime=FETCH_DT,
@@ -93,14 +92,14 @@ def test_units_set_from_map(element: str, units: str) -> None:
 
 
 def test_unknown_element_raises_no_guess() -> None:
-    zip_bytes, filename = build_grid_zip(element="mystery")
-    pkg = parse_package(zip_bytes, filename=filename)
+    zipped = build_grid_zip(element="mystery")
+    pkg = parse_package(zipped.content, filename=zipped.filename)
     with pytest.raises(UnknownElement):
         to_dataarray(pkg, fetch_datetime=FETCH_DT, content_sha256="a" * 64, grid_count=8)
 
 
 def test_all_provenance_attrs_stamped() -> None:
-    da = _decode(element="tmin", date="20250501", res_token="30s", dataset_type="an91/r2112")
+    da = _decode(element="tmin", date="20250501", res="800m", dataset_type="an91/r2112")
     a = da.attrs
     assert a["units"] == "degC"
     assert a["prism_element"] == "tmin"
@@ -117,15 +116,13 @@ def test_all_provenance_attrs_stamped() -> None:
 
 
 def test_resolution_from_4km_token() -> None:
-    da = _decode(res_token="25m")
+    da = _decode(res="4km")
     assert da.attrs["prism_resolution"] == "4km"
 
 
 def test_normals_variant_attrs() -> None:
-    zip_bytes, filename = build_normals_zip(
-        element="tmin", normals_version="M5", normals_period="1991-2020"
-    )
-    pkg = parse_package(zip_bytes, filename=filename)
+    zipped = build_normals_zip(element="tmin", normals_version="M5", normals_period="1991-2020")
+    pkg = parse_package(zipped.content, filename=zipped.filename)
     da = to_dataarray(pkg, fetch_datetime=FETCH_DT, content_sha256="b" * 64)
     a = da.attrs
     assert a["prism_normals_period"] == "1991-2020"  # from the .xml <timeperd>

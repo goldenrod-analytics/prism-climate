@@ -35,16 +35,16 @@ import pytest
 import prism_climate as pc
 from prism_climate._package import parse_package
 from prism_climate._store import Store
+from prism_climate.testing import build_grid_zip
 
-from .fixtures import build_grid_zip
 from .test_init import AREA, FakeFetcher
 
 KEY = ("tmin", "us", "800m", "20250501")
 
 
 def _package():
-    zip_bytes, filename = build_grid_zip(element="tmin", date="20250501", res_token="30s")
-    return parse_package(zip_bytes, filename=filename)
+    zipped = build_grid_zip(element="tmin", date="20250501", res="800m")
+    return parse_package(zipped.content, filename=zipped.filename)
 
 
 def _store(tmp_path, **write_kwargs):

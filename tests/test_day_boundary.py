@@ -24,8 +24,7 @@ from prism_climate import _normalize
 from prism_climate._errors import PrismClimateError
 from prism_climate._normalize import to_dataarray
 from prism_climate._package import parse_package
-
-from .fixtures import build_grid_zip
+from prism_climate.testing import build_grid_zip
 
 # The established convention (probes/findings.md §1); the single source the assertions compare to.
 DAY_DEFINITION = "24h ending 1200Z on the labeled date"
@@ -33,8 +32,8 @@ FETCH_DT = datetime(2026, 5, 2, tzinfo=UTC)
 
 
 def _decode(date: str):
-    zip_bytes, filename = build_grid_zip(element="tmax", date=date)
-    pkg = parse_package(zip_bytes, filename=filename)
+    zipped = build_grid_zip(element="tmax", date=date)
+    pkg = parse_package(zipped.content, filename=zipped.filename)
     return to_dataarray(pkg, fetch_datetime=FETCH_DT, content_sha256="a" * 64, grid_count=8)
 
 

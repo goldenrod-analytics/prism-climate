@@ -12,15 +12,14 @@ from shapely.geometry import Polygon, mapping
 
 from prism_climate._package import parse_package
 from prism_climate._store import Store, is_provisional, is_stale
-
-from .fixtures import build_grid_zip
+from prism_climate.testing import build_grid_zip
 
 GEOM = Polygon([(-109, 36), (-108, 36), (-108, 37), (-109, 37)])
 
 
 def _pkg(**kwargs):
-    zip_bytes, filename = build_grid_zip(**kwargs)
-    return parse_package(zip_bytes, filename=filename)
+    zipped = build_grid_zip(**kwargs)
+    return parse_package(zipped.content, filename=zipped.filename)
 
 
 def _store(path) -> Store:

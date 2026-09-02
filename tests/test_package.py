@@ -13,14 +13,13 @@ import pytest
 
 from prism_climate._errors import MalformedPackage
 from prism_climate._package import parse_package
-
-from .fixtures import build_grid_zip, build_normals_zip
+from prism_climate.testing import build_grid_zip, build_normals_zip
 
 
 def test_parse_time_series_package() -> None:
-    zip_bytes, filename = build_grid_zip(element="tmin", date="20250501")
-    pkg = parse_package(zip_bytes, filename=filename)
-    assert pkg.filename == filename
+    zipped = build_grid_zip(element="tmin", date="20250501")
+    pkg = parse_package(zipped.content, filename=zipped.filename)
+    assert pkg.filename == zipped.filename
     assert pkg.tif  # the COG bytes are present, still encoded
     assert pkg.tif[:2] in (b"II", b"MM")  # a TIFF magic byte order marker
     assert pkg.fgdc_xml.startswith("<?xml")
@@ -28,21 +27,21 @@ def test_parse_time_series_package() -> None:
 
 def test_info_values_kept_verbatim_including_compound_dataset_type() -> None:
     # the compound token is stored as-is, not split into an AN/LT enum (findings §0).
-    zip_bytes, filename = build_grid_zip(dataset_type="an91/r2112")
-    pkg = parse_package(zip_bytes, filename=filename)
+    zipped = build_grid_zip(dataset_type="an91/r2112")
+    pkg = parse_package(zipped.content, filename=zipped.filename)
     assert pkg.info["PRISM_DATASET_TYPE"] == "an91/r2112"
     assert pkg.info["PRISM_DATASET_RELEASE_NUMBER"] == "8"
 
 
 def test_compound_dataset_type_with_comma_kept_verbatim() -> None:
-    zip_bytes, filename = build_normals_zip(dataset_type="an91/r2207h, normals/9120.b")
-    pkg = parse_package(zip_bytes, filename=filename)
+    zipped = build_normals_zip(dataset_type="an91/r2207h, normals/9120.b")
+    pkg = parse_package(zipped.content, filename=zipped.filename)
     assert pkg.info["PRISM_DATASET_TYPE"] == "an91/r2207h, normals/9120.b"
 
 
 def test_stations_parsed_from_stn_csv() -> None:
-    zip_bytes, filename = build_grid_zip()
-    pkg = parse_package(zip_bytes, filename=filename)
+    zipped = build_grid_zip()
+    pkg = parse_package(zipped.content, filename=zipped.filename)
     assert pkg.stations is not None
     assert len(pkg.stations) == 3
     first = pkg.stations[0]
@@ -51,40 +50,40 @@ def test_stations_parsed_from_stn_csv() -> None:
 
 
 def test_monthly_normal_has_stations() -> None:
-    zip_bytes, filename = build_normals_zip(timestep="monthly")
-    pkg = parse_package(zip_bytes, filename=filename)
+    zipped = build_normals_zip(timestep="monthly")
+    pkg = parse_package(zipped.content, filename=zipped.filename)
     assert pkg.stations is not None
     assert len(pkg.stations) == 4
 
 
 def test_daily_normal_has_no_stations() -> None:
     # .stn.csv is present only on the monthly normal; daily and annual have none (findings §3).
-    zip_bytes, filename = build_normals_zip(timestep="daily", period_token="20200501")
-    pkg = parse_package(zip_bytes, filename=filename)
+    zipped = build_normals_zip(timestep="daily", period_token="20200501")
+    pkg = parse_package(zipped.content, filename=zipped.filename)
     assert pkg.stations is None
 
 
 def test_ancillary_files_preserved() -> None:
     # F7: keep the ancillary files as provenance rather than discarding on unpack.
-    zip_bytes, filename = build_grid_zip()
-    pkg = parse_package(zip_bytes, filename=filename)
+    zipped = build_grid_zip()
+    pkg = parse_package(zipped.content, filename=zipped.filename)
     suffixes = {name.rsplit(".", 1)[-1] for name in pkg.ancillary}
     assert "prj" in suffixes
     assert any(name.endswith(".tif.aux.xml") for name in pkg.ancillary)
 
 
 def test_missing_tif_raises_malformed() -> None:
-    zip_bytes, filename = build_grid_zip()
-    stripped = _drop_member(zip_bytes, ".tif")
+    zipped = build_grid_zip()
+    stripped = _drop_member(zipped.content, ".tif")
     with pytest.raises(MalformedPackage, match=r"\.tif"):
-        parse_package(stripped, filename=filename)
+        parse_package(stripped, filename=zipped.filename)
 
 
 def test_missing_metadata_raises_malformed() -> None:
-    zip_bytes, filename = build_grid_zip()
-    stripped = _drop_member(zip_bytes, ".info.txt")
+    zipped = build_grid_zip()
+    stripped = _drop_member(zipped.content, ".info.txt")
     with pytest.raises(MalformedPackage, match="info"):
-        parse_package(stripped, filename=filename)
+        parse_package(stripped, filename=zipped.filename)
 
 
 def _drop_member(zip_bytes: bytes, suffix: str) -> bytes:

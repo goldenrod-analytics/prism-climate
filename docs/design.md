@@ -719,6 +719,32 @@ one shape now, not one per grid count.
   range. Re-running a range whose gap is still a gap downloads nothing while one grid is
   genuinely absent, so the old trigger would have said every requested grid was present in
   the same breath as the exception said one was not.
+- **The synthetic fixture builders are published as `prism_climate.testing`.**
+  *(2026-09-02.)* `tests/fixtures.py` shipped in the sdist but was never importable from an
+  installed copy, so a downstream project testing against this library had two options: fake
+  at its own seam, which drifts from the real `Destination` with nothing noticing, or commit a
+  real PRISM grid, which the fixtures rule forbids. Encoding PRISM's package layout correctly
+  is real work and it is this library's knowledge; publishing it removes both bad options and
+  removes the temptation to commit real data.
+
+  It also serves `gddkit`, which tests against this library's *output* rather than its input —
+  hence `build_dataarray` alongside the package builders. That one is built by running
+  synthetic packages through the real decoder rather than assembling an array by hand, so it
+  cannot disagree with what a fetch produces. If it could, every downstream test would be
+  written against a shape the library never emits, which is worse than having no builder.
+
+  Two signature decisions were taken **before** publication, because they are the only part
+  expensive to change afterwards: `res="800m"` rather than the filename token `res_token="30s"`,
+  matching how the rest of the API speaks; and a small `GridZip` object rather than a bare
+  `tuple[bytes, str]`, so it can gain a field without breaking callers who unpacked two values.
+  Validation, stranger-facing docstrings and tests of each builder parameter are deliberately
+  deferred and written down as such (requirements §9) — adding them later breaks nobody.
+- **`py.typed` ships.** *(2026-09-02.)* Without the PEP 561 marker a consumer's type checker
+  treats every import from this package as `Any`, so `mypy --strict` passing here does nothing
+  for anyone downstream. It also made accepting `datetime.date` pointless: the whole reason for
+  taking a `date` is that a wrong date fails at type-check time, which needs the checker to see
+  the signature. The marker also puts `testing.py` under `mypy --strict`, which immediately
+  found an unannotated `rasterio` return.
 - **Version status splits along the network boundary: one offline reader, one online check.** The
   manifest already records each grid's release date and grid count at fetch, so reporting the version
   status of stored grids needs no network. `Destination.release_info()` reads it straight from the

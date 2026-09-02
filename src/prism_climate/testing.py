@@ -1,24 +1,87 @@
-"""Build synthetic PRISM grid packages for the offline test suite.
+"""Synthetic PRISM grid packages, for testing code that consumes this library.
 
-**No real PRISM data is ever committed** (the fixtures rule, requirements §10). PRISM's terms
-require acknowledgment and their redistribution stance is unsettled, so every fixture here is
-hand-built: a tiny COG written with rasterio plus ``.info.txt`` / ``.stn.csv`` / ``.xml`` /
-``.prj`` / ``.stx`` / ``.tif.aux.xml`` files, zipped in PRISM's package shape.
+If you are writing something that fetches or decodes PRISM data through ``prism-climate``, you
+need grids to test against. Encoding PRISM's package layout correctly is real work and it is this
+library's knowledge, so it is published here rather than reinvented downstream — or, worse,
+avoided by faking at a seam that can drift from the real one without anything noticing.
 
-The field names and shapes mirror what the probes read from live packages (probes/findings.md
-§0, §3, §4) so the parser and decoder are exercised against the real structure — the compound
+A PRISM grid arrives as a ``.zip`` holding a Cloud-Optimized GeoTIFF and six sidecar files: an
+``.info.txt`` of ``KEY: value`` lines, a ``.stn.csv`` roster of the weather stations behind that
+grid, an FGDC ``.xml``, and small ``.prj`` / ``.stx`` / ``.tif.aux.xml`` files. These builders
+produce that shape:
+
+.. code-block:: python
+
+    from prism_climate.testing import build_grid_zip, build_dataarray
+
+    grid = build_grid_zip(element="tmin", date="20250501", res="800m")
+    grid.content   # the .zip bytes, as PRISM would serve them
+    grid.filename  # "prism_tmin_us_30s_20250501.zip"
+
+    cube = build_dataarray(element="tmin", dates=["20250501", "20250502"])
+
+Use ``build_grid_zip`` to stand in for a download — it is what a fake transport hands back. Use
+``build_dataarray`` when you consume this library's *output* rather than its input: it returns a
+contract-shaped ``(time, y, x)`` array built through the real decoder, so it cannot drift from what
+a real fetch produces.
+
+**Nothing here is real PRISM data.** Every fixture is hand-built, because PRISM's terms require
+acknowledgment and their redistribution stance is unsettled. The field names and shapes mirror
+what live packages were probed to contain (``probes/findings.md`` §0, §3, §4): the compound
 ``PRISM_DATASET_TYPE`` token, ``-9999`` nodata declared in ``.tif.aux.xml``, the ``<timeperd>``
 element in the FGDC ``.xml``, and ``.stn.csv`` present only on the monthly normal.
+
+The values are arbitrary and small — a 5×4 grid with one nodata cell, so a decoder's nodata path
+is always exercised. Pass ``values=`` for numbers your own assertions depend on.
 """
 
 from __future__ import annotations
 
 import io
 import zipfile
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import cast
 
 import numpy as np
 import rasterio
+import xarray as xr
 from affine import Affine
+
+from ._normalize import stack_time, to_dataarray
+from ._package import parse_package
+
+__all__ = [
+    "GridZip",
+    "build_grid_zip",
+    "build_normals_zip",
+    "build_dataarray",
+    "make_cog_bytes",
+    "NODATA",
+]
+
+#: The filename resolution token PRISM uses, per request-path resolution (findings §0).
+_RES_TOKEN = {"4km": "25m", "800m": "30s", "400m": "15s"}
+
+
+@dataclass(frozen=True)
+class GridZip:
+    """A synthetic grid package: the ``.zip`` bytes and the filename PRISM would serve them under.
+
+    A small object rather than a bare tuple, so it can gain a field later without breaking every
+    caller that unpacked two values.
+    """
+
+    content: bytes
+    filename: str
+
+
+def _token(res: str) -> str:
+    if res not in _RES_TOKEN:
+        raise ValueError(f"unknown resolution {res!r}: expected one of {', '.join(_RES_TOKEN)}")
+    return _RES_TOKEN[res]
+
 
 # PRISM CONUS grids are on a geographic (lon/lat) grid, NAD83 (EPSG:4269). A small window over
 # New Mexico keeps the fixtures tiny while staying inside CONUS.
@@ -68,7 +131,8 @@ def make_cog_bytes(
     with rasterio.MemoryFile() as memfile:
         with memfile.open(**profile) as dst:
             dst.write(array, 1)
-        return memfile.read()
+        # rasterio is untyped here, so the read is Any; it is bytes.
+        return cast(bytes, memfile.read())
 
 
 def _info_txt(fields: dict[str, str]) -> str:
@@ -114,7 +178,7 @@ def build_grid_zip(
     *,
     element: str = "tmin",
     region: str = "us",
-    res_token: str = "30s",
+    res: str = "800m",
     date: str = "20250501",
     values: np.ndarray | None = None,
     dataset_type: str = "an91/r2112",
@@ -124,11 +188,12 @@ def build_grid_zip(
     cellsize: float = 0.04166667,
     nodata: float = NODATA,
     extra_info: dict[str, str] | None = None,
-) -> tuple[bytes, str]:
-    """Build a synthetic time-series grid package. Returns ``(zip_bytes, filename)``.
+) -> GridZip:
+    """Build a synthetic time-series grid package — the seven-file shape PRISM serves.
 
-    The default grid is 5×4 with one nodata cell, so the decoder's nodata→NaN path is always
-    exercised. The seven-file package matches the live shape (findings §0).
+    ``res`` is the resolution as the rest of this library says it (``"800m"``, ``"4km"``), not the
+    token PRISM puts in filenames; the token is derived. The default grid is 5×4 with one nodata
+    cell, so a decoder's nodata path is always exercised.
     """
     if values is None:
         values = np.array(
@@ -141,7 +206,7 @@ def build_grid_zip(
             ],
             dtype="float32",
         )
-    stem = f"prism_{element}_{region}_{res_token}_{date}"
+    stem = f"prism_{element}_{region}_{_token(res)}_{date}"
     info = {
         "PRISM_DATASET_TYPE": dataset_type,
         "PRISM_DATASET_VERSION": "D2",
@@ -161,14 +226,14 @@ def build_grid_zip(
         f"{stem}.stx": b"1 -9999 9999 0 0\n",
         f"{stem}.tif.aux.xml": _aux_xml(nodata).encode(),
     }
-    return _zip(members), f"{stem}.zip"
+    return GridZip(_zip(members), f"{stem}.zip")
 
 
 def build_normals_zip(
     *,
     element: str = "tmin",
     region: str = "us",
-    res_token: str = "30s",
+    res: str = "800m",
     period_token: str = "202005",
     timestep: str = "monthly",
     values: np.ndarray | None = None,
@@ -176,8 +241,8 @@ def build_normals_zip(
     normals_version: str = "M5",
     normals_period: str = "1991-2020",
     units: str = "Degrees C",
-) -> tuple[bytes, str]:
-    """Build a synthetic 30-year-normal package. Returns ``(zip_bytes, filename)``.
+) -> GridZip:
+    """Build a synthetic 30-year-normal package.
 
     Differences from the time-series shape (findings §3): no release/grid-count fields; the period
     lives in the FGDC ``.xml`` ``<timeperd>``, not a plain ``.info.txt`` field; and ``.stn.csv`` is
@@ -194,7 +259,7 @@ def build_normals_zip(
             ],
             dtype="float32",
         )
-    stem = f"prism_{element}_{region}_{res_token}_{period_token}_avg_30y"
+    stem = f"prism_{element}_{region}_{_token(res)}_{period_token}_avg_30y"
     info = {
         "PRISM_DATASET_TYPE": dataset_type,
         "PRISM_DATASET_VERSION": normals_version,
@@ -213,7 +278,7 @@ def build_normals_zip(
     # .stn.csv only on the monthly normal (findings §3).
     if timestep == "monthly":
         members[f"{stem}.stn.csv"] = _stn_csv(rows=4).encode()
-    return _zip(members), f"{stem}.zip"
+    return GridZip(_zip(members), f"{stem}.zip")
 
 
 def _zip(members: dict[str, bytes]) -> bytes:
@@ -222,3 +287,44 @@ def _zip(members: dict[str, bytes]) -> bytes:
         for name, data in members.items():
             zf.writestr(name, data)
     return buffer.getvalue()
+
+
+def build_dataarray(
+    *,
+    element: str = "tmin",
+    dates: Sequence[str] = ("20250501",),
+    region: str = "us",
+    res: str = "800m",
+    values: np.ndarray | None = None,
+    release_date: str | None = "2025-05-03",
+    grid_count: int | None = 8,
+    provisional_cutoff: str | None = "2026-01-31",
+    fetch_datetime: datetime | None = None,
+    content_sha256: str | None = None,
+) -> xr.DataArray:
+    """A contract-shaped ``(time, y, x)`` array, for testing code that reads this library's output.
+
+    Built by running synthetic packages through the real decoder rather than assembling an array by
+    hand, so it cannot drift from what a fetch actually produces. In particular the per-date
+    provenance (release date, grid count, dataset type, content hash, fetch time) lands where the
+    library puts it — as coordinates on the ``time`` axis, for one date as for many — and the
+    invariant facts stay attributes.
+
+    Each date gets its own grid, so ``content_sha256`` differs per date unless you pin it.
+    """
+    stamp = fetch_datetime or datetime(2026, 5, 2, 12, 0, tzinfo=UTC)
+    grids = []
+    for index, date in enumerate(dates):
+        zipped = build_grid_zip(element=element, region=region, res=res, date=date, values=values)
+        pkg = parse_package(zipped.content, filename=zipped.filename)
+        grids.append(
+            to_dataarray(
+                pkg,
+                fetch_datetime=stamp,
+                content_sha256=content_sha256 or f"{index:064d}",
+                release_date=release_date,
+                grid_count=grid_count,
+                provisional_cutoff=provisional_cutoff,
+            )
+        )
+    return stack_time(grids)
