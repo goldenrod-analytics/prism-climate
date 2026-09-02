@@ -97,6 +97,23 @@ class GridUnavailable(PermanentError):
     """
 
 
+class FileTreeUnavailable(GridUnavailable):
+    """Several dates in a row were not served, so something is broken beyond one file.
+
+    PRISM's record has no gaps (findings.md §7) and every request parameter is validated before a
+    request goes out, so a *run* of unserved dates is not data. It means the file tree was
+    restructured, the mirror is down or badly behind, or the request names a combination PRISM does
+    not serve — ``lt`` with a daily date, say, where each part is valid and the pair is not.
+
+    The fetch stops rather than attempting the rest, because finding out after sixteen thousand
+    futile requests helps nobody. Scattered absences are collected and reported together instead,
+    as :class:`IncompleteFetch`.
+
+    Subclasses :class:`GridUnavailable`: it is a fetch failing to get grids, only a worse one, so
+    an existing guard around a fetch keeps working.
+    """
+
+
 class IncompleteFetch(GridUnavailable):
     """A fetch ran to the end, but the file tree would not serve some of the dates asked for.
 
@@ -138,6 +155,43 @@ class IncompleteFetch(GridUnavailable):
 
 class UnknownElement(PermanentError):
     """An element PRISM does not serve (or, for solar, not as this product in this release)."""
+
+
+class ElementNotStored(PermanentError):
+    """This destination holds no grids for the variable asked for.
+
+    Nothing to do with PRISM: the fetch worked, and the read asked for something else. It used to
+    raise :class:`GridUnavailable`, so a caller guarding a read against PRISM problems caught their
+    own typo instead — and an error named for a missing grid described a folder on their disk.
+
+    Fetch the variable into this destination, or open the destination that has it.
+    """
+
+
+class DateNotYetPublished(PermanentError):
+    """Every date asked for is one PRISM has not published yet, so there was nothing to fetch.
+
+    PRISM runs about a day behind. When only *some* of a range is unpublished those dates are
+    dropped with a :class:`NotYetPublishedWarning` and the rest is fetched; this is the case where
+    nothing is left.
+
+    Not a missing grid, and not permanent in the way the base class suggests: re-running once PRISM
+    publishes is the fix, and a fetch resumes where it stopped. It is classified as permanent
+    because the request *as written* cannot be satisfied now, and because retrying it in seconds —
+    which is what the transient class invites — would not help.
+    """
+
+
+class ProvisionalCutoffUnavailable(PermanentError):
+    """The metadata service could not say which dates have finished PRISM's revision climb.
+
+    ``provisional_boundary`` walks ``releaseDate`` for the newest grid at the maximum count. An
+    empty or unreadable answer means the service could not tell us — not that a grid is missing,
+    which is what raising :class:`GridUnavailable` here used to imply.
+
+    A fetch treats this as best-effort: the grid still downloads and stores, and the missing
+    ``prism_provisional_cutoff`` is warned about rather than fatal.
+    """
 
 
 class UnknownDataset(PermanentError):

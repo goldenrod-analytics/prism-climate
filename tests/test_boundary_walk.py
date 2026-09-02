@@ -34,7 +34,10 @@ import warnings as _w
 import pytest
 
 import prism_climate as pc
-from prism_climate._errors import GridUnavailable, TransientError
+from prism_climate._errors import (
+    ProvisionalCutoffUnavailable,
+    TransientError,
+)
 
 from .test_init import AREA, FakeFetcher
 
@@ -152,7 +155,7 @@ def test_the_walk_is_bounded_when_a_service_never_converges() -> None:
             raise AssertionError("no grid here")
 
     meta = NeverConverges()
-    with pytest.raises(GridUnavailable):
+    with pytest.raises(ProvisionalCutoffUnavailable):
         _boundary(meta, today="2026-08-31")
 
     assert meta.calls <= 5, f"the walk made {meta.calls} requests; it must be bounded"
@@ -175,7 +178,7 @@ def test_an_unrecognised_body_is_not_retried() -> None:
             raise AssertionError("no grid here")
 
     meta = Garbage()
-    with pytest.raises(GridUnavailable):
+    with pytest.raises(ProvisionalCutoffUnavailable):
         _boundary(meta, today="2026-08-31")
 
     assert meta.calls == 1
@@ -248,7 +251,7 @@ def test_a_failed_boundary_walk_names_only_the_cutoff(tmp_path) -> None:
     assert any("prism_provisional_cutoff" in m for m in messages)
     assert not any("prism_release_date" in m for m in messages)
     # the swallowed reason travels with it
-    assert any("GridUnavailable" in m for m in messages)
+    assert any("ProvisionalCutoffUnavailable" in m for m in messages)
     # and the diagnosis that was wrong is gone
     assert not any("metadata service was unavailable" in m for m in messages)
 
