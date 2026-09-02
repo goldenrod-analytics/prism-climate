@@ -764,6 +764,29 @@ one shape now, not one per grid count.
   in the file tree. Two of those three are closer to transient than permanent, which is the
   opposite of how `GridUnavailable` is classified. What the error should be called, and
   whether it should stay permanent, is open — `todo.md`.
+- **A range is capped at what PRISM has published; a run of absences stops the fetch.**
+  *(2026-09-02.)* Both follow from there being no gaps, and both fix behaviour that was
+  wrong once that premise went.
+
+  Nothing rejected an unpublished date, and PRISM runs about a day behind — so
+  `fetch(start=..., end=today)`, which is the natural thing to write, hit a `404` on today's
+  grid, collected it as missing, and raised. **Every run.** A nightly job would take an
+  exception every night for an entirely normal condition, which teaches whoever maintains it
+  to catch and ignore `IncompleteFetch` — and then a real fault goes with it. A date that is
+  not published *yet* is early, not missing. `fetch` now asks how far PRISM has got, drops
+  the dates beyond it, and warns (`NotYetPublishedWarning`) rather than raising.
+
+  The check costs one metadata call, and only when the request reaches today or beyond: the
+  record behind today is complete, so there is nothing to cap and no reason to ask. It is
+  best-effort like every other metadata read — if the service will not answer, the dates are
+  attempted and an absence is reported as before.
+
+  At the other end, the remaining ways to get a mid-range `404` are a request built wrong or
+  a fault in the tree or mirror. Both are systematic: every date fails. Collecting them meant
+  attempting all 16,000 before saying so, where aborting at the first would have said it
+  immediately — so #14 made that case worse. After five consecutive absences the fetch stops
+  and says it looks like a fault. Isolated absences are still collected across the range,
+  which is what that behaviour is actually for; the counter resets on every success.
 - **Version status splits along the network boundary: one offline reader, one online check.** The
   manifest already records each grid's release date and grid count at fetch, so reporting the version
   status of stored grids needs no network. `Destination.release_info()` reads it straight from the

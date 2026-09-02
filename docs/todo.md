@@ -94,6 +94,12 @@ tracked in the build sequence (§11), not here.
    Treating "no record" as `GridUnavailable` would make a metadata outage look like PRISM has no
    grids at all.
 
+   **Partly overtaken.** Capping a range at what PRISM has published, and stopping after a
+   run of absences, landed separately — so the two behaviours that made the naming urgent
+   are fixed. What remains is the name itself: `GridUnavailable` still says "no grid for
+   the requested date" for a condition that is now only a request built wrong or a fault
+   in the tree. Less pressing than it was, and still worth settling.
+
    Blocked on a decision, not on information.
 
 A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
