@@ -787,6 +787,13 @@ one shape now, not one per grid count.
   immediately — so #14 made that case worse. After five consecutive absences the fetch stops
   and says it looks like a fault. Isolated absences are still collected across the range,
   which is what that behaviour is actually for; the counter resets on every success.
+- **`dataset` is validated like every other path parameter.** *(2026-09-02.)* It was the only
+  one that was not. Element, region, resolution and date each raise their own typed error before
+  a request is built; `dataset` went straight into the URL, so a typo came back as a `404` —
+  indistinguishable from a fault in PRISM's file tree, and repeated once per date across a range.
+  PRISM's vocabulary is `an`/`lt` (§2), so `UnknownDataset` now refuses anything else up front.
+  This narrows what a `404` can mean: with every parameter checked, a request that reaches the
+  tree is well-formed, so an absence is a fault rather than a caller mistake.
 - **Version status splits along the network boundary: one offline reader, one online check.** The
   manifest already records each grid's release date and grid count at fetch, so reporting the version
   status of stored grids needs no network. `Destination.release_info()` reads it straight from the

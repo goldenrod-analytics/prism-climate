@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from ._errors import (
     DateOutOfRange,
+    UnknownDataset,
     UnknownElement,
     UnknownRegion,
     UnknownResolution,
@@ -48,6 +49,19 @@ _MONTHLY_FLOOR_YEAR = 1895
 
 
 # --- Validation helpers ---------------------------------------------------------------------
+
+
+#: The dataset segment PRISM's tree carries before the resolution (§2). ``an`` is the modeled
+#: all-networks dataset and what this library wants; ``lt`` is the long-term 800m monthly one.
+_DATASETS = frozenset({"an", "lt"})
+
+
+def _check_dataset(dataset: str) -> None:
+    if dataset not in _DATASETS:
+        raise UnknownDataset(
+            f"unknown dataset {dataset!r}; PRISM's tree carries one of {sorted(_DATASETS)} "
+            "(lowercase). 'an' is the modeled all-networks dataset and the default here."
+        )
 
 
 def _check_region(region: str) -> None:
@@ -186,6 +200,7 @@ def _grid_tree_path(element: str, date: str, res: str, region: str, dataset: str
     """The tree path body shared by the FTP path and the HTTPS-mirror URL (time series)."""
     _check_time_series_element(element)
     _check_region(region)
+    _check_dataset(dataset)
     token = _res_token(res)
     timestep, date_token = _timestep_and_token(date)
     year = date_token[:4]
