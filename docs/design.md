@@ -662,6 +662,35 @@ one shape now, not one per grid count.
   decides what unknown means. The trap this creates is that `not None` is `True`, so a stability
   filter must be written `is_provisional(...) is False` — `provisional_boundary`'s filter is, and a
   test holds it there.
+- **The store holds every file PRISM ships, compressed — except the `.tif`.** *(2026-09-02.)*
+  A grid package arrives zipped and the store writes its members out loose, so a destination
+  held the *uncompressed* station roster: about 1.6 MB a grid, roughly three times a `.tif`
+  cropped to a couple of counties. Storing members gzipped recovers most of that (2.6x on the
+  roster, findings §6) and loses nothing — they are restored byte-for-byte on read. The `.tif`
+  is deliberately left alone: a COG is already compressed, so gzipping it buys almost nothing,
+  and it would stop a user opening the stored grid directly in a GIS, which is one of the things
+  a destination directory is for.
+- **`keep_station_list=False` declines the roster, and the manifest records that.**
+  *(2026-09-02.)* Compression alone is not enough for a multi-decade backfill, and a consumer
+  cannot prune afterwards: `Store.read` reads every name the manifest lists, so a deleted file
+  is a hard failure rather than a smaller store. That strictness is worth keeping — it is what
+  distinguishes a store somebody pruned from one that lost files to a bad copy — so absence has
+  to be declared at fetch and recorded, not tolerated on read. The roster is the only member
+  both large and droppable: `.tif`, `.info.txt` and `.xml` are required by the parser, and
+  `.prj`, `.stx` and `.tif.aux.xml` are under 1 KB together. Declining it is a real trade, not a
+  free saving: the roster is per-grid provenance, recording which stations were available to
+  that day's model run, and it changes day to day (findings §6).
+- **A second hash describes the stored bytes; `content_sha256` still describes the source.**
+  *(2026-09-02.)* `content_sha256` hashes the full download, deliberately — it is a
+  source-identity claim and is not recomputable from the stored crop. The consequence was that
+  nothing described the bytes on disk, so a file truncated by a full disk or mangled by a bad
+  copy still matched its recorded hash and nothing noticed. Each stored member now carries a
+  hash of its own, and `Destination.verify()` re-reads and reports what no longer matches —
+  `"missing"` for a file that is gone, `"changed"` for one whose bytes moved, since those are
+  different problems with different fixes. Verification is **on demand**, not on every read:
+  re-hashing every file on every decode is a cost paid constantly for a rare event. The hashes
+  cover the *uncompressed* bytes, so they survive a change of compression setting. This lives in
+  the manifest only — it describes the store, not the data, so the §3 contract is untouched.
 - **Version status splits along the network boundary: one offline reader, one online check.** The
   manifest already records each grid's release date and grid count at fetch, so reporting the version
   status of stored grids needs no network. `Destination.release_info()` reads it straight from the

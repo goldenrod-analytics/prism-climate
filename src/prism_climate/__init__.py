@@ -60,7 +60,7 @@ from ._fetch import (
 from ._fetch import parse_release_records as _parse_release_records
 from ._normalize import stack_time, to_dataarray, to_dataset
 from ._package import parse_package
-from ._store import GridKey, Store, is_provisional, is_stale
+from ._store import GridKey, IntegrityIssue, Store, is_provisional, is_stale
 from ._subset import bbox_of, crop_bbox, extract_points, mask_geometry
 
 try:
@@ -76,6 +76,7 @@ __all__ = [
     "Destination",
     "ReleaseInfo",
     "DateInput",
+    "IntegrityIssue",
     "PrismClimateError",
     "ProvenanceWarning",
     "ReplaceWarning",
@@ -206,6 +207,7 @@ def fetch(
     dataset: str = "an",
     buffer: float | None = None,
     replace: bool = False,
+    keep_station_list: bool = True,
     _fetcher: _Fetcher | None = None,
 ) -> Destination:
     """Fetch grids into a destination directory, cropped to ``geometry``'s bounding box.
@@ -219,6 +221,13 @@ def fetch(
     per file), stored as it succeeds, so a mid-fetch failure never loses the variables already on
     disk. A date already present is served from disk, not re-fetched, unless ``replace=True`` —
     which is also how a range resumes after an interruption (F2, §5).
+
+    Every file PRISM ships is kept, and everything but the ``.tif`` is stored compressed, so the
+    grid itself stays openable straight out of the directory. ``keep_station_list=False`` declines
+    the ``.stn.csv`` roster, which is the one member both large and droppable — around 1.6 MB a
+    grid, three times a tightly cropped raster. It is per-grid provenance, recording which stations
+    were available to that day's model run (findings §6), so declining it is a real trade; it is
+    recorded in the manifest rather than silently absent.
     """
     geom = _resolve_geometry(geometry)
     store = _open_or_create_store(dest, region=region, resolution=res, geometry=geom)
@@ -231,6 +240,7 @@ def fetch(
         dataset=dataset,
         replace=replace,
         buffer=buffer,
+        keep_station_list=keep_station_list,
     )
     return destination
 
@@ -411,11 +421,13 @@ class Destination:
         region: str | None = None,
         dataset: str = "an",
         replace: bool = False,
+        keep_station_list: bool = True,
     ) -> Destination:
         """Extend this destination with more grids. The geometry is inherited, never re-passed.
 
         ``element`` is one variable or a list; dates come as ``dates`` (a single date or a list) or
-        a contiguous ``start``/``end`` range.
+        a contiguous ``start``/``end`` range. ``keep_station_list=False`` declines the ``.stn.csv``
+        roster for the grids this call fetches, as on the module-level ``fetch``.
         """
         if self._store.kind != "time_series":
             raise PermanentError(
@@ -430,6 +442,7 @@ class Destination:
             dataset=dataset,
             replace=replace,
             buffer=None,
+            keep_station_list=keep_station_list,
         )
         return self
 
@@ -469,6 +482,24 @@ class Destination:
         """
         normalized = [_digits(_as_date_token(d)) for d in dates] if dates is not None else None
         return self._store.remove(dates=normalized, elements=elements)
+
+    def verify(self, *, element: str | None = None) -> list[IntegrityIssue]:
+        """Check the stored files against the hashes recorded when they were written.
+
+        ``content_sha256`` identifies the *source download* PRISM served, so it can never be
+        checked against what is on disk — a file truncated by a full disk or mangled by a bad copy
+        still matches it. This reads every stored member back and reports the ones that no longer
+        hash to what went in, so a destination meant to be read for years can say whether it is
+        still intact. No network, like every other read.
+
+        Returns an empty list when everything matches. A file gone from disk is reported as
+        ``"missing"`` and one whose bytes changed as ``"changed"`` — different problems, and
+        different fixes.
+        """
+        issues = self._store.verify()
+        if element is not None:
+            issues = [issue for issue in issues if issue.key[0] == element]
+        return issues
 
     def destroy(self) -> None:
         """Remove the whole destination directory."""
@@ -603,6 +634,7 @@ class Destination:
         dataset: str,
         replace: bool,
         buffer: float | None,
+        keep_station_list: bool = True,
     ) -> None:
         # Several variables are several downloads (PRISM serves one per file). Each grid is stored
         # as it succeeds, so a mid-fetch failure leaves the earlier variables/dates on disk rather
@@ -682,6 +714,7 @@ class Destination:
                     grid_count=grid_count,
                     provisional_cutoff=cutoff,
                     buffer=buffer,
+                    keep_station_list=keep_station_list,
                 )
                 fetched_count += 1
         if requested and fetched_count == 0 and not replace:
@@ -764,6 +797,7 @@ class Destination:
         grid_count: int | None,
         provisional_cutoff: str | None,
         buffer: float | None,
+        keep_station_list: bool = True,
     ) -> None:
         pkg = parse_package(fetched.content, filename=fetched.filename)
         content_sha256 = hashlib.sha256(pkg.tif).hexdigest()
@@ -788,6 +822,7 @@ class Destination:
             grid_count=grid_count,
             provisional_cutoff=provisional_cutoff,
             fetch_datetime=now.isoformat(),
+            keep_station_list=keep_station_list,
         )
 
     def _load_element(self, element: str) -> xr.DataArray:
