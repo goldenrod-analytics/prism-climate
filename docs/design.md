@@ -617,10 +617,10 @@ because a `Dataset` shares one coordinate namespace and two variables' per-date 
 an unscoped coordinate collides on merge. So a consumer reads a variable's per-date release dates as
 `ds["tmin_prism_release_date"]`.
 
-Because §3 is the coupling with `gddkit`, this scheme is now written into the §3 contract (in this
-repo and to be mirrored into `gddkit`'s README) under a **"pending `gddkit` confirmation"** marker, so
-the contract stays in step with the implementation. The marker comes off once `gddkit`'s maintainer
-ratifies the multi-date and multi-variable shapes — flagged for that on the pull request.
+Because §3 is the coupling with `gddkit`, this scheme is written into the §3 contract in this repo
+and mirrored into `gddkit`'s README. It carried a "pending `gddkit` confirmation" marker while the
+shape was open; the marker is gone, because promoting for one date as for many settles it — there is
+one shape now, not one per grid count.
 
 **Fixes from the first fresh-eyes review** (all now covered by tests):
 - **`release_info`'s provisional flag uses the per-timestep maximum** (7 monthly, 8 daily), via the

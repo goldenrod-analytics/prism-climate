@@ -165,11 +165,11 @@ def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset:
     if not grids:
         raise ValueError("to_dataset needs at least one grid")
 
-    # On a multi-date cube, per-date provenance is a coordinate along `time`. Dataset coordinates
-    # are shared across variables, so two variables whose per-date provenance differs would collide
-    # on merge. Scope each variable's per-date coordinates by prefixing its name — nothing is lost,
-    # and a single-variable DataArray keeps the plain names. (A single-date grid carries these as
-    # scalar attributes, not coordinates, so it is unaffected.)
+    # Per-date provenance is a coordinate along `time`, for one date as for many. Dataset
+    # coordinates are shared across variables, so two variables whose per-date provenance differs
+    # would collide on merge. Scope each variable's per-date coordinates by prefixing its name —
+    # nothing is lost, and a single-variable DataArray keeps the plain names. A one-date cube
+    # reaches this path too, since `stack_time` promotes there as well.
     scoped = []
     for da in grids:
         rename = {c: f"{da.name}_{c}" for c in _PER_DATE_ATTRS if c in da.coords}
