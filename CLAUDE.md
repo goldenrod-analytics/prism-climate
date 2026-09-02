@@ -180,3 +180,38 @@ Trunk-based: feature branches and `main`.
 - Commit or push only when asked. If on `main`, branch first.
 - `docs/context/shared/packaging-handoff.md` owns CI, versioning, and release policy for both
   packages — defer to it for the specifics rather than re-deriving them here.
+- **Pull requests are squash merged**, by convention rather than by setting — all three merge
+  methods are enabled. Each pull request becomes one commit on `main` whose message is its title
+  and body, so write descriptions accordingly; they are the permanent record.
+
+### `main` is not protected, so the discipline is the only guard
+
+Nothing on the remote rejects a direct push to `main`, and CI does not gate a merge. That makes
+"branch first" a rule you keep rather than one the remote keeps for you, and it means a mistake
+here lands in published history with nothing between it and the world.
+
+Two habits follow. Check what branch you are on before pushing, every time. And when a push
+succeeds unexpectedly easily, check where it went before doing anything else.
+
+### Stacked pull requests need a manual rebase after the one below merges
+
+**Merged branches are not deleted automatically here.** One consequence is easy to miss: GitHub
+retargets a stacked pull request only when its base branch is deleted, so after the lower one
+merges, the upper one still points at a branch that is no longer going anywhere. Nothing surfaces
+that — the pull request sits there looking healthy. Retarget it by hand.
+
+**Do not then run `git rebase main`.** The squash replaced the lower branch's commits with a single
+new one, so the upper branch's history no longer matches `main`. A plain rebase tries to replay
+commits whose content has already landed and conflicts on every one of them.
+
+Replay only your own commits instead, naming the old base explicitly:
+
+```bash
+git fetch origin
+git rebase --onto origin/main <old-base-branch> <your-branch>
+git push --force-with-lease origin <your-branch>
+gh pr edit <n> --base main
+```
+
+Check the resulting diff before merging: it should list only the files your branch actually
+touched. If the lower branch's files are in it, the replay picked up commits that already landed.
