@@ -109,6 +109,29 @@ Facts that vary per date ride the `time` axis as coordinates, so you read them a
 attributes. That holds for one date as for many, so nothing about the read changes with how many
 dates you asked for.
 
+## When PRISM has no grid for a date
+
+PRISM's record has real gaps. A fetch attempts every date you asked for, stores everything it
+can, and then raises once at the end naming what it could not get:
+
+```python
+try:
+    nm.fetch(element=["tmin", "tmax"], start="2024-05-01", end="2024-09-30")
+except pc.IncompleteFetch as gaps:
+    for element, _region, _res, date in gaps.missing:
+        print(f"no {element} grid for {date}")
+```
+
+By the time you catch it, every grid PRISM does have is already on disk — there is nothing left
+to retry, and re-running the same call will skip what landed and re-attempt only the gaps.
+
+It raises rather than returning quietly because what a hole means is yours to decide. A missing
+day makes every cumulative sum after it wrong while each individual value still looks fine, so
+whether to impute it, stop, or record it is a judgement this library cannot make for you.
+
+A network failure is a different thing and still stops the fetch immediately — an outage is not
+evidence that PRISM lacks a grid, and treating it as one would mark every remaining date absent.
+
 ## What the destination holds, and checking it is still intact
 
 The directory holds the cropped `.tif` for each grid plus every file PRISM shipped alongside

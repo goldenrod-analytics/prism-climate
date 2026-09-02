@@ -57,6 +57,44 @@ class GridUnavailable(PermanentError):
     """
 
 
+class IncompleteFetch(GridUnavailable):
+    """A fetch finished, but PRISM had no grid for one or more of the dates asked for.
+
+    Every date was attempted and everything PRISM does have is on disk, so there is nothing left
+    to retry — ``stored`` names what landed on this call and ``missing`` names the gaps, both as
+    ``(element, region, resolution, date)`` keys. A gap is per element: a date PRISM has for
+    ``tmin`` and not for ``tmax`` is one missing key, not a missing date.
+
+    This is raised rather than returned because gap tolerance is the caller's job. What a hole
+    means depends on what the numbers are for — imputation for one caller, stopping for another —
+    and a destination with holes in it should only be reachable through code that visibly caught
+    something.
+
+    Raised for **every** fetch that ends with a gap, single-date included, so a caller never has
+    to know how many dates it asked for before it can read the failure. On a single date,
+    ``missing`` simply has one element.
+
+    A *transient* failure is not a gap and still aborts on the spot, unreported here: an outage is
+    not evidence that PRISM lacks a grid.
+
+    Subclasses :class:`GridUnavailable` rather than :class:`PermanentError` directly: this *is* a
+    requested grid being unavailable, only plural, so a caller that already writes
+    ``except GridUnavailable`` keeps working. Catching it precisely still works, and is what a
+    caller wants when it means to read ``missing``.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        stored: list[tuple[str, str, str, str]] | None = None,
+        missing: list[tuple[str, str, str, str]] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.stored = stored or []
+        self.missing = missing or []
+
+
 class UnknownElement(PermanentError):
     """An element PRISM does not serve (or, for solar, not as this product in this release)."""
 
