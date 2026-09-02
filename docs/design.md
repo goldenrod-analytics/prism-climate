@@ -157,10 +157,12 @@ def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset: ...       # several
   every probed grid, probes/findings.md §0 and requirements §3 — but the library reads it from the
   raster rather than hardcoding it). Then it sets `units` from the per-element units map (if the element isn't in the
   map, it raises an error instead of guessing a unit).
-- Stamps the provenance attributes — for a time-series grid: `units`, `prism_element`, `prism_region`,
+- Stamps the provenance — for a time-series grid: `units`, `prism_element`, `prism_region`,
   `prism_resolution`, `prism_release_date`, `prism_grid_count`, `prism_provisional_cutoff`,
   `prism_dataset_type`, `prism_day_definition`, `fetch_datetime`, `content_sha256`,
-  `prism_climate_version` (the §3 table is the authoritative list of each and where it comes from). Normals get the `prism_normals_period` /
+  `prism_climate_version` (the §3 table is the authoritative list of each and where it comes from).
+  What varies per date becomes a `time` coordinate in `stack_time`, for one date as for many; the
+  rest stay attributes. Normals get the `prism_normals_period` /
   `prism_normals_version` variant, with the period read from the FGDC `.xml` rather than a `.info.txt`
   field.
 - **Output shape `(time, y, x)` — confirmed in review.** A single grid is `time`-length 1; `stack_time`
@@ -587,26 +589,38 @@ spec and the code agree.
   timestep the format implies), exactly one of the two forms per call. The list form (contiguous or
   scattered) is unchanged.
 
-**How a multi-date cube carries per-date provenance — approach confirmed, contract sign-off pending.**
-A single grid keeps the §3 scalar attributes exactly. But when several dates are stacked into one
-`(time, y, x)` cube, `release_date`, `grid_count`, `content_sha256`, and `dataset_type` genuinely
-differ per date, and a scalar attribute cannot hold them. The implemented behaviour **promotes those
-to `time`-indexed coordinates** on a multi-date cube (non-dimension coordinates that ride the `time`
-axis and stay aligned to each date under `.sel`); a single grid is untouched and keeps the scalar
-attrs. This is lossless and idiomatic for xarray — a consumer reads any of them by name regardless of
-display order, e.g. `cube["prism_release_date"]` — and it is the confirmed approach.
+**How a cube carries per-date provenance — settled.**
+`release_date`, `grid_count`, `content_sha256`, and `dataset_type` genuinely differ per date, and a
+scalar attribute cannot hold several. They are **`time`-indexed coordinates** — non-dimension
+coordinates that ride the `time` axis and stay aligned to each date under `.sel` — so a consumer
+reads any of them by name, e.g. `cube.sel(time=d)["prism_release_date"]`.
 
-The one caveat is that the *location* depends on shape: per-date provenance is an attribute on a
-single grid and a coordinate on a cube. And in a **`Dataset` of several variables**, those per-date
+**For one date as for many.** A single grid could hold them as scalar attributes without collision,
+and an earlier version did. But then the *location* of a fact depended on how many dates the caller
+happened to ask for, and the uniform read raised rather than answering:
+
+```python
+cube.sel(time=d).coords["prism_release_date"]   # KeyError when the cube holds one date
+```
+
+Every consumer would need `if "prism_release_date" in cube.coords`, and the defensive version is
+easy to get subtly wrong — the attribute branch has no date to check against, so asking a
+single-date cube for a *different* date returns the wrong day's provenance instead of raising.
+Worse, the branch lands in the least-exercised path: a caller repairing one revised day fetches
+exactly one date, which is when provenance matters most, because it is the thing being checked.
+
+A one-element coordinate is still a coordinate, so promoting always leaves one code path.
+
+The remaining shape note is that in a **`Dataset` of several variables**, those per-date
 coordinates are **scoped by variable name** (`tmin_prism_release_date`, `tmax_prism_release_date`),
 because a `Dataset` shares one coordinate namespace and two variables' per-date provenance differ —
 an unscoped coordinate collides on merge. So a consumer reads a variable's per-date release dates as
 `ds["tmin_prism_release_date"]`.
 
-Because §3 is the coupling with `gddkit`, this scheme is now written into the §3 contract (in this
-repo and to be mirrored into `gddkit`'s README) under a **"pending `gddkit` confirmation"** marker, so
-the contract stays in step with the implementation. The marker comes off once `gddkit`'s maintainer
-ratifies the multi-date and multi-variable shapes — flagged for that on the pull request.
+Because §3 is the coupling with `gddkit`, this scheme is written into the §3 contract in this repo
+and mirrored into `gddkit`'s README. It carried a "pending `gddkit` confirmation" marker while the
+shape was open; the marker is gone, because promoting for one date as for many settles it — there is
+one shape now, not one per grid count.
 
 **Fixes from the first fresh-eyes review** (all now covered by tests):
 - **`release_info`'s provisional flag uses the per-timestep maximum** (7 monthly, 8 daily), via the

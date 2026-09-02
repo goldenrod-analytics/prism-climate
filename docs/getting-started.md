@@ -80,31 +80,34 @@ da = nm.to_dataarray("tmin")
 ```
 
 ```text
-<xarray.DataArray 'tmin' (time: 1, y: 139, x: 147)>
-array([[[...]]], dtype=float32)
+<xarray.DataArray 'tmin' (time: 1, y: 139, x: 147)> Size: 82kB
+array([[[...]]], shape=(1, 139, 147), dtype=float32)
 Coordinates:
-  * time         (time) datetime64[s] 2024-05-01
-  * y            (y) float64 37.04 37.0 36.96 ... 31.37 31.33 31.29
-  * x            (x) float64 -109.1 -109.0 -109.0 ... -103.1 -103.0 -103.0
-    spatial_ref  int64 0
+  * time                      (time) datetime64[s] 8B 2024-05-01
+    prism_release_date        (time) <U10 40B '2024-12-17'
+    prism_grid_count          (time) int64 8B 8
+    prism_provisional_cutoff  (time) <U10 40B '2026-01-31'
+    prism_dataset_type        (time) <U10 40B 'an91/r2112'
+    content_sha256            (time) <U64 256B 'd4a8e48165035e65b71c0f9a3e5d8247ac16b...
+    fetch_datetime            (time) <U25 100B '2026-08-31T19:36:10+00:00'
+  * y                         (y) float64 1kB 37.02 36.98 36.94 ... 31.35 31.31 31.27
+  * x                         (x) float64 1kB -109.0 -109.0 -108.9 ... -103.0 -102.9
+    spatial_ref               int64 8B 0
 Attributes:
-    units:                     degC
-    prism_element:             tmin
-    prism_region:              us
-    prism_resolution:          4km
-    prism_release_date:        2024-12-17
-    prism_grid_count:          8
-    prism_provisional_cutoff:  2026-01-31
-    prism_dataset_type:        an91/r2112
-    prism_day_definition:      24h ending 1200Z on the labeled date
-    fetch_datetime:            2026-08-31T19:36:10+00:00
-    content_sha256:            d4a8e48165035e65...
-    prism_climate_version:     0.1.0
+    units:                  degC
+    prism_element:          tmin
+    prism_region:           us
+    prism_resolution:       4km
+    prism_day_definition:   24h ending 1200Z on the labeled date
+    prism_climate_version:  0.1.0
 ```
 
-Units are always set (never inferred), the CRS rides on the coordinates, and every provenance
-attribute is present — which PRISM version produced the grid, when you fetched it, and its content
-hash.
+Units are always set (never inferred), the CRS rides on the coordinates, and every provenance fact
+is present — which PRISM version produced the grid, when you fetched it, and its content hash.
+Facts that vary per date ride the `time` axis as coordinates, so you read them a date at a time
+(`da.sel(time="2024-05-01")["prism_release_date"]`); the facts that describe the whole array stay
+attributes. That holds for one date as for many, so nothing about the read changes with how many
+dates you asked for.
 
 ## See the grid
 

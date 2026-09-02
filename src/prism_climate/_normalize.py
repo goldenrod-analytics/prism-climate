@@ -127,14 +127,17 @@ def stack_time(grids: Sequence[xr.DataArray]) -> xr.DataArray:
     Invariant provenance (element, units, region, resolution, day definition, version) stays an
     attribute. Provenance that varies per date is promoted to a ``time``-indexed coordinate, so no
     per-date value is lost to a scalar-attribute collision.
+
+    **Promotion happens for one grid as well as many.** A single date could hold its per-date
+    provenance in a scalar attribute without collision, but then where a consumer reads
+    ``prism_release_date`` would depend on how many dates it happened to ask for -- and the
+    uniform ``cube.sel(time=d).coords[...]`` raises ``KeyError`` on the single-date case rather
+    than returning the value. That branch lands in the least-exercised path: a caller repairing
+    one revised day, which is exactly when provenance matters most. A one-element coordinate is
+    still a coordinate, so promoting always leaves one code path with nothing to get wrong.
     """
     if not grids:
         raise ValueError("stack_time needs at least one grid")
-    if len(grids) == 1:
-        # a single grid is the atomic contract shape (§3): keep its scalar provenance attributes.
-        # Promotion to time coordinates only applies once there are several dates whose per-date
-        # provenance a scalar attribute could not hold.
-        return grids[0].sortby("time")
 
     prepared = []
     for da in grids:
@@ -162,11 +165,11 @@ def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset:
     if not grids:
         raise ValueError("to_dataset needs at least one grid")
 
-    # On a multi-date cube, per-date provenance is a coordinate along `time`. Dataset coordinates
-    # are shared across variables, so two variables whose per-date provenance differs would collide
-    # on merge. Scope each variable's per-date coordinates by prefixing its name — nothing is lost,
-    # and a single-variable DataArray keeps the plain names. (A single-date grid carries these as
-    # scalar attributes, not coordinates, so it is unaffected.)
+    # Per-date provenance is a coordinate along `time`, for one date as for many. Dataset
+    # coordinates are shared across variables, so two variables whose per-date provenance differs
+    # would collide on merge. Scope each variable's per-date coordinates by prefixing its name —
+    # nothing is lost, and a single-variable DataArray keeps the plain names. A one-date cube
+    # reaches this path too, since `stack_time` promotes there as well.
     scoped = []
     for da in grids:
         rename = {c: f"{da.name}_{c}" for c in _PER_DATE_ATTRS if c in da.coords}

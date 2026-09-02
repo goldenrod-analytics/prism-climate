@@ -215,3 +215,99 @@ def test_missing_nodata_maps_nothing() -> None:
     values = np.arange(12, dtype="float32").reshape(3, 4)
     da = _decode(values=values, nodata=NODATA)
     assert np.isnan(da.values).sum() == 0
+
+
+def test_per_date_provenance_is_a_coordinate_for_one_grid_as_for_many() -> None:
+    """The property that makes the read uniform.
+
+    A single date could hold its per-date provenance in a scalar attribute
+    without collision -- there is only one value. But then *where* a consumer
+    finds `prism_release_date` depends on how many dates it happened to ask
+    for, and the natural uniform read raises rather than answering:
+
+        cube.sel(time=d).coords["prism_release_date"]   # KeyError when n == 1
+
+    That branch lands in the least-exercised path. A caller repairing one
+    revised day fetches exactly one date, which is precisely when provenance
+    matters most -- it is the thing being checked.
+    """
+    single = stack_time([_decode(date="20250501", release_date="2025-05-03")])
+    several = stack_time(
+        [
+            _decode(date="20250501", release_date="2025-05-03", content_sha256="1" * 64),
+            _decode(date="20250508", release_date="2025-05-10", content_sha256="2" * 64),
+        ]
+    )
+
+    for cube in (single, several):
+        assert "prism_release_date" in cube.coords
+        assert "prism_release_date" not in cube.attrs
+        value = cube.sel(time=np.datetime64("2025-05-01")).coords["prism_release_date"].item()
+        assert value == "2025-05-03"
+
+
+def test_invariant_provenance_stays_an_attribute() -> None:
+    """The other half: only what varies per date is promoted. Element and units
+    describe the whole cube and a time-indexed copy of one value per day would
+    be noise."""
+    cube = stack_time([_decode(date="20250501"), _decode(date="20250508")])
+
+    for name in ("prism_element", "units", "prism_region", "prism_day_definition"):
+        assert name in cube.attrs, name
+        assert name not in cube.coords, name
+
+
+def test_a_single_date_cube_offers_no_attribute_to_fall_back_to() -> None:
+    """Why the wrong-day answer is now unreachable.
+
+    The `.sel` below raised before this change too — the time axis never held
+    that date either way. The defect was never in `.sel`; it was that a scalar
+    attribute sat *beside* it, so a consumer branching on
+    `if "prism_release_date" in cube.coords` had somewhere to fall back to, and
+    the fallback had no date to check against. Removing the attribute removes
+    the branch: asking about a date the cube does not hold is now the only
+    thing a consumer can do, and it fails.
+    """
+    cube = stack_time([_decode(date="20250501", release_date="2025-05-03")])
+
+    assert "prism_release_date" not in cube.attrs  # nothing to fall back to
+    with pytest.raises(KeyError):
+        cube.sel(time=np.datetime64("2025-05-08"))
+
+
+def test_one_date_round_trips_through_to_dataset_with_prefixed_coords() -> None:
+    """A newly reachable path: promotion for `n == 1` means a single-date cube
+    now reaches the variable-name prefixing in `to_dataset`, which only ever ran
+    on multi-date cubes before."""
+    cube = stack_time([_decode(element="tmin", date="20250501", release_date="2025-05-03")])
+
+    ds = to_dataset([cube])
+
+    assert "tmin_prism_release_date" in ds.coords
+    assert list(ds["tmin_prism_release_date"].values) == ["2025-05-03"]
+
+
+def test_two_variables_one_date_each_merge_without_collision() -> None:
+    """The collision the prefixing exists to prevent, by the way in that
+    promotion for `n == 1` newly opens: two single-date cubes whose per-date
+    provenance differs."""
+    tmin = stack_time(
+        [
+            _decode(
+                element="tmin", date="20250501", release_date="2025-05-03", content_sha256="a" * 64
+            )
+        ]
+    )
+    tmax = stack_time(
+        [
+            _decode(
+                element="tmax", date="20250501", release_date="2025-05-04", content_sha256="c" * 64
+            )
+        ]
+    )
+
+    ds = to_dataset([tmin, tmax])  # must not raise
+
+    assert set(ds.data_vars) == {"tmin", "tmax"}
+    assert list(ds["tmin_prism_release_date"].values) == ["2025-05-03"]
+    assert list(ds["tmax_prism_release_date"].values) == ["2025-05-04"]
