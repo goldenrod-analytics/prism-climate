@@ -584,3 +584,94 @@ environment that gated the decision. Grids come over FTP; only the metadata serv
 `gridCount`) stay on HTTP, since a directory tree cannot answer a version query. The one loose end is
 sustained-transfer behaviour at backfill scale (hundreds to thousands of `RETR`s), to be learned
 gradually during a real backfill rather than by a deliberate stress test that risks an IP block.
+
+---
+
+## 6. Does every grid ship the same station list? — the store's disk cost
+
+**Question.** Every grid package carries a `.stn.csv`, a list of the weather stations behind that
+grid. It is large: about 1.6 MB unpacked, roughly three times the size of a `.tif` that has been
+cropped to a couple of counties. A downstream integrator proposed that the library store one copy
+per destination instead of one per grid, on the grounds that the file is a national table and is
+"essentially identical across dates."
+
+That claim decides the design. If the list really is the same file every day, it carries no
+per-date information, it is not evidence of any particular model run, and a long backfill — the
+integrator's is around 32,900 grids — stores the same bytes tens of thousands of times for nothing.
+If it changes, it is per-grid provenance and every copy has to stay.
+
+Two other numbers were unknown and worth getting in the same run: what the package compresses to
+(the store writes members out unpacked, so a destination holds the uncompressed list), and whether
+PRISM offers any way to download a grid without its extra files.
+
+**Probe.** `probe_station_list.py` — seven grids over **FTP**, the library's primary transport,
+with the HTTPS mirror as fallback. One reused control connection, paced two seconds apart,
+identified by a role address. Nothing was written to the repository; the grids were read in memory
+and discarded, because PRISM's redistribution stance is unsettled. All seven arrived over FTP, and
+every file digest matched an earlier run of the same probe against the HTTPS mirror — so the two
+transports serve byte-identical files, corroborating the FTP finding above (§5).
+
+**Status.** Run 2026-09-02. Both questions answered.
+
+**Finding A (2026-09-02): the station list is different on every axis tested.**
+
+| comparison | rows | rows |
+| --- | --- | --- |
+| adjacent days — `tmax` 4km 2024-06-15 vs 2024-06-16 | 26,570 | 26,566 |
+| one year — vs 2023-06-15 | 26,570 | 13,754 |
+| fourteen years — vs 2010-06-15 | 26,570 | 8,278 |
+| forty-three years — vs 1981-06-15 | 26,570 | 3,466 |
+| same day, different element — `tmin` 4km 2024-06-15 | 26,570 | 26,561 |
+| same day, different resolution — `tmax` 800m 2024-06-15 | 26,570 | 26,570 (byte-identical) |
+
+- **It changes from one day to the next.** The two June 2024 days are not the same file: 81
+  stations appear only on the 15th, and 77 appear only on the 16th. So even neighbouring dates
+  carry different lists.
+- **It changes between elements on the same day.** The `tmin` list for 2024-06-15 holds 26,561
+  stations, and `tmax` lists 483 that `tmin` does not.
+- **It grows nearly eightfold across the record** — 3,466 stations in 1981 against 26,570 in 2024.
+  That is the US observing network being built out over four decades. A 1981 grid could not have
+  been modeled from a list of stations that mostly did not exist yet.
+- **Only resolution makes no difference.** The 800m and 4km packages for the same day and element
+  ship the identical file. This is consistent with §0's note that the 4km grid is upscaled from the
+  800m one.
+
+**So the `.stn.csv` is per-grid provenance.** It records which stations were available to that
+day's model run for that element. It is exactly the kind of evidence the "never discard the
+ancillary files" rule protects, and there is no single copy to store in its place.
+
+This also reconciles two earlier measurements that looked contradictory. §0 recorded 27,426 rows
+for `tmax` 4km on 2025-03-09; the integrator measured 27,180 for `tmax` 800m on 2026-04-01. Both
+are right for their dates. The resolution difference was not the cause, because resolution makes no
+difference.
+
+**Finding B (2026-09-02): what the package compresses to.**
+
+| grid | `.stn.csv` unpacked | zipped | ratio | package unpacked | package served |
+| --- | --- | --- | --- | --- | --- |
+| `tmax` 4km 2024-06-15 | 1,650,199 | 629,520 | 2.6x | 4,237,608 | 3,129,965 |
+| `tmax` 4km 1981-06-15 | 203,428 | 72,770 | 2.8x | 2,408,690 | 2,226,608 |
+| `tmax` 800m 2024-06-15 | 1,650,199 | 629,520 | 2.6x | 53,912,816 | 51,718,100 |
+
+- **The station list compresses about 2.6 times.** It is repetitive text, so this is unsurprising,
+  but 2.6x is well short of the order-of-magnitude someone might assume.
+- **The whole package compresses only about 1.35 times**, because the `.tif` is a COG and is
+  already compressed. Almost all of the recoverable space is in the station list.
+- **The ratio of list to grid depends entirely on the crop.** In an uncropped 800m package the
+  station list is about 3% of 53.9 MB. The store crops the `.tif` but keeps the extra files at
+  their full national extent, so the tighter a user crops, the larger the station list looms next
+  to the grid it describes. A two-county crop is close to the worst case.
+
+**Finding C (2026-09-02): PRISM offers no grid without its extra files.** A directory listing of
+one year in the tree (`time_series/us/an/800m/tmax/daily/2025/`) returned nothing but `.zip` files,
+one per date — 362 of them, plus the parent link and the server's own column-sort links. There is
+no second product, no per-file selection, and no way to ask for the `.tif` alone. So the **transfer** cost of the station lists is fixed no matter what the
+library does. Only **disk** is a lever: store them compressed, or let a caller choose not to keep
+them.
+
+**Feeds back into (flagged, not yet edited).** `docs/requirements.md` — the store section, on how
+package members are held on disk, and the deferred-work list. `docs/design.md` — the `_store`
+section, which describes writing members out unpacked. `CLAUDE.md` — the rule against discarding
+the ancillary files, which this finding supports rather than weakens, and which needs a line
+saying the station list is per-date evidence. Those edits belong to the change that acts on this,
+not to the probe.
