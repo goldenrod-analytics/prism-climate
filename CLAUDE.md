@@ -180,3 +180,46 @@ Trunk-based: feature branches and `main`.
 - Commit or push only when asked. If on `main`, branch first.
 - `docs/context/shared/packaging-handoff.md` owns CI, versioning, and release policy for both
   packages — defer to it for the specifics rather than re-deriving them here.
+- **Pull requests are squash merged**, by convention rather than by setting — all three merge
+  methods are enabled. Each pull request becomes one commit on `main` whose message is its title
+  and body, so write descriptions accordingly; they are the permanent record.
+
+### Repository settings, for reference
+
+- **`main` is protected, with no bypass actors.** A direct push fails for everyone, admins
+  included. "Branch first" is now enforced rather than remembered.
+- **CI must pass**: `lint`, `test` on 3.11 through 3.13, and `sdist-roundtrip`.
+- **A pull request is required. Approvals are not**, deliberately: the review gate here is the
+  test-list conversation, which happens before code exists. Requiring a second human on a
+  two-person repository would block on availability rather than improve review.
+- **Branches are not required to be up to date with `main`**, so a branch created before another
+  pull request merged is not blocked. That rule costs a full cycle to discover and buys little at
+  this traffic.
+- **Unresolved review threads block merge.**
+- **Merged branches are deleted.**
+
+### Stacked pull requests still need a manual rebase
+
+Deleting merged branches means GitHub retargets a stacked pull request to `main` on its own, so it
+no longer sits pointing at a branch that is going nowhere. **That fixes noticing the problem, not
+the problem.**
+
+The upper branch still carries the lower branch's pre-squash commits, and squashing replaced those
+with a single new commit on `main`. So `git rebase main` still tries to replay content that has
+already landed and still conflicts on every commit of it.
+
+Replay only your own commits instead, naming the old base explicitly — as a **commit**, not a
+branch name. The old base is the branch that was just merged, and merged branches are deleted
+here, so `origin/<old-base>` is gone the moment anyone runs `git fetch --prune`: naming it fails
+in exactly the situation this recipe is for, and the failure reads like a typo rather than a
+missing ref. The tip survives on the merged pull request:
+
+```bash
+git fetch origin
+OLD=$(gh pr view <lower-pr-number> --json headRefOid --jq .headRefOid)
+git rebase --onto origin/main "$OLD" <your-branch>
+git push --force-with-lease origin <your-branch>
+```
+
+Check the resulting diff before merging: it should list only the files your branch actually
+touched. If the lower branch's files are in it, the replay picked up commits that already landed.

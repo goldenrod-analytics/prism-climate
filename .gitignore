@@ -34,3 +34,6 @@ scripts/forbidden-terms.local
 *.swp
 .idea/
 .vscode/
+
+# Claude Code worktrees -- embedded git repositories, never committed.
+.claude/worktrees/
