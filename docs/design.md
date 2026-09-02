@@ -791,7 +791,11 @@ one shape now, not one per grid count.
   one that was not. Element, region, resolution and date each raise their own typed error before
   a request is built; `dataset` went straight into the URL, so a typo came back as a `404` —
   indistinguishable from a fault in PRISM's file tree, and repeated once per date across a range.
-  PRISM's vocabulary is `an`/`lt` (§2), so `UnknownDataset` now refuses anything else up front.
+  This library fetches `an` and refuses `lt`, which requirements §2 twice says we want and never
+  want respectively. `lt` was briefly accepted here on the reasoning that refusing a valid
+  segment made the library narrower than the data — which ignored the decision already on
+  record, and would have meant an untested path failing as a 404 per date, since `lt` is 800m
+  monthly only and most combinations of it are not served.
   This narrows what a `404` can mean: with every parameter checked, a request that reaches the
   tree is well-formed, so an absence is a fault rather than a caller mistake.
 - **Each failure says what happened, rather than borrowing `GridUnavailable`.**

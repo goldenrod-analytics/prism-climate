@@ -197,8 +197,10 @@ class ProvisionalCutoffUnavailable(PermanentError):
 class UnknownDataset(PermanentError):
     """A dataset segment PRISM does not serve.
 
-    PRISM's tree carries an ``an``/``lt`` segment before the resolution (§2): ``an`` is the modeled
-    all-networks dataset, ``lt`` the long-term 800m monthly one. This library wants ``an``.
+    PRISM's tree carries an ``an``/``lt`` segment before the resolution (§2). This library fetches
+    ``an``, the modeled all-networks dataset, and **refuses** ``lt`` — requirements §2 says twice
+    that we want ``an`` and never ``lt``, and ``lt`` is 800m monthly only, so most combinations of
+    it are not served at all.
 
     Validated up front, like every other path parameter. It was the one that was not: a typo went
     straight into the URL and came back as a ``404``, which is indistinguishable from a fault in
