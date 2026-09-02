@@ -184,25 +184,29 @@ Trunk-based: feature branches and `main`.
   methods are enabled. Each pull request becomes one commit on `main` whose message is its title
   and body, so write descriptions accordingly; they are the permanent record.
 
-### `main` is not protected, so the discipline is the only guard
+### Repository settings, for reference
 
-Nothing on the remote rejects a direct push to `main`, and CI does not gate a merge. That makes
-"branch first" a rule you keep rather than one the remote keeps for you, and it means a mistake
-here lands in published history with nothing between it and the world.
+- **`main` is protected, with no bypass actors.** A direct push fails for everyone, admins
+  included. "Branch first" is now enforced rather than remembered.
+- **CI must pass**: `lint`, `test` on 3.11 through 3.13, and `sdist-roundtrip`.
+- **A pull request is required. Approvals are not**, deliberately: the review gate here is the
+  test-list conversation, which happens before code exists. Requiring a second human on a
+  two-person repository would block on availability rather than improve review.
+- **Branches are not required to be up to date with `main`**, so a branch created before another
+  pull request merged is not blocked. That rule costs a full cycle to discover and buys little at
+  this traffic.
+- **Unresolved review threads block merge.**
+- **Merged branches are deleted.**
 
-Two habits follow. Check what branch you are on before pushing, every time. And when a push
-succeeds unexpectedly easily, check where it went before doing anything else.
+### Stacked pull requests still need a manual rebase
 
-### Stacked pull requests need a manual rebase after the one below merges
+Deleting merged branches means GitHub retargets a stacked pull request to `main` on its own, so it
+no longer sits pointing at a branch that is going nowhere. **That fixes noticing the problem, not
+the problem.**
 
-**Merged branches are not deleted automatically here.** One consequence is easy to miss: GitHub
-retargets a stacked pull request only when its base branch is deleted, so after the lower one
-merges, the upper one still points at a branch that is no longer going anywhere. Nothing surfaces
-that — the pull request sits there looking healthy. Retarget it by hand.
-
-**Do not then run `git rebase main`.** The squash replaced the lower branch's commits with a single
-new one, so the upper branch's history no longer matches `main`. A plain rebase tries to replay
-commits whose content has already landed and conflicts on every one of them.
+The upper branch still carries the lower branch's pre-squash commits, and squashing replaced those
+with a single new commit on `main`. So `git rebase main` still tries to replay content that has
+already landed and still conflicts on every commit of it.
 
 Replay only your own commits instead, naming the old base explicitly:
 
@@ -210,7 +214,6 @@ Replay only your own commits instead, naming the old base explicitly:
 git fetch origin
 git rebase --onto origin/main <old-base-branch> <your-branch>
 git push --force-with-lease origin <your-branch>
-gh pr edit <n> --base main
 ```
 
 Check the resulting diff before merging: it should list only the files your branch actually
