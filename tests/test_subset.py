@@ -14,8 +14,7 @@ from shapely.geometry import Point, Polygon
 from prism_climate._normalize import to_dataarray
 from prism_climate._package import parse_package
 from prism_climate._subset import bbox_of, crop_bbox, extract_points, mask_geometry
-
-from .fixtures import build_grid_zip
+from prism_climate.testing import build_grid_zip
 
 # A 10x10 grid over a known window: west -109, north 37, 0.1° cells. Cell centres are therefore
 # x = -108.95, -108.85, ... and y = 36.95, 36.85, ... (north-up). Values are 0..99 so every cell
@@ -25,10 +24,10 @@ WEST, NORTH, CELL = -109.0, 37.0, 0.1
 
 def _grid() -> object:
     values = np.arange(100, dtype="float32").reshape(10, 10)
-    zip_bytes, filename = build_grid_zip(
+    zipped = build_grid_zip(
         element="tmax", date="20250501", values=values, west=WEST, north=NORTH, cellsize=CELL
     )
-    pkg = parse_package(zip_bytes, filename=filename)
+    pkg = parse_package(zipped.content, filename=zipped.filename)
     from datetime import UTC, datetime
 
     return to_dataarray(

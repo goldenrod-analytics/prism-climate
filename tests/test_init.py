@@ -15,11 +15,14 @@ from shapely.geometry import box
 
 import prism_climate as pc
 from prism_climate._fetch import Fetched
-
-from .fixtures import build_grid_zip, build_normals_zip
+from prism_climate.testing import build_grid_zip, build_normals_zip
 
 # A small area inside the default fixture grid extent (west -109, north 37).
 AREA = box(-108.99, 36.85, -108.87, 36.98)
+
+
+#: The filename token PRISM uses, back to the resolution the builders speak in.
+RES_FOR_TOKEN = {"25m": "4km", "30s": "800m", "15s": "400m"}
 
 
 class FakeFetcher:
@@ -33,21 +36,21 @@ class FakeFetcher:
         if base.endswith("_avg_30y.zip"):  # prism_<el>_<region>_<restoken>_<period>_avg_30y.zip
             _, element, region, res_token, period = base.removesuffix("_avg_30y.zip").split("_", 4)
             self.grid_calls.append(f"{element}:normal:{period}")
-            zip_bytes, filename = build_normals_zip(
+            zipped = build_normals_zip(
                 element=element,
                 region=region,
-                res_token=res_token,
+                res=RES_FOR_TOKEN[res_token],
                 period_token=period,
                 timestep="monthly",
             )
-            return Fetched(content=zip_bytes, filename=filename, source="ftp")
+            return Fetched(content=zipped.content, filename=zipped.filename, source="ftp")
         _, element, region, res_token, date_zip = base.split("_", 4)
         date = date_zip.removesuffix(".zip")
         self.grid_calls.append(f"{element}:{date}")
-        zip_bytes, filename = build_grid_zip(
-            element=element, region=region, res_token=res_token, date=date
+        zipped = build_grid_zip(
+            element=element, region=region, res=RES_FOR_TOKEN[res_token], date=date
         )
-        return Fetched(content=zip_bytes, filename=filename, source="ftp")
+        return Fetched(content=zipped.content, filename=zipped.filename, source="ftp")
 
     def metadata(self, url: str) -> str:
         parts = url.split("/prism/data/get/releaseDate/")[1].split("?")[0].split("/")
@@ -383,7 +386,7 @@ def test_provisional_boundary(tmp_path) -> None:
 
 def test_mirror_fallback_when_ftp_cannot_connect() -> None:
     # _LiveFetcher falls back to the HTTPS mirror when the FTP connection cannot be opened.
-    zip_bytes, filename = build_grid_zip(element="tmin", date="20250501")
+    zipped = build_grid_zip(element="tmin", date="20250501")
 
     class FailingFTP:
         def __init__(self, *a, **k) -> None:
@@ -391,7 +394,7 @@ def test_mirror_fallback_when_ftp_cannot_connect() -> None:
 
     class FakeResponse:
         status_code = 200
-        content = zip_bytes
+        content = zipped.content
 
     class FakeSession:
         def get(self, url, **kwargs):
@@ -402,11 +405,11 @@ def test_mirror_fallback_when_ftp_cannot_connect() -> None:
 
     fetcher = pc._LiveFetcher(ftp_factory=factory, session=FakeSession(), min_interval=0.0)
     result = fetcher.grid(
-        ftp_url="ftp://prism.oregonstate.edu/x/" + filename,
-        mirror_url="https://data.prism.oregonstate.edu/x/" + filename,
+        ftp_url="ftp://prism.oregonstate.edu/x/" + zipped.filename,
+        mirror_url="https://data.prism.oregonstate.edu/x/" + zipped.filename,
     )
     assert result.source == "mirror"
-    assert result.content == zip_bytes
+    assert result.content == zipped.content
 
 
 def test_ftp_error_perm_is_not_masked_as_mirror() -> None:

@@ -675,6 +675,20 @@ day definition and date label.
    `distribution-options.md`). The name is claimed with a real, minimal, tested `0.1.0`, **not** a
    placeholder squat.
 
+3. **Harden `prism_climate.testing` before 1.0.** The fixture builders were published in a
+   deliberately half-finished state, so downstream integration work could stop faking at its own
+   seam. What was done now is the part that is expensive later: the parameter names and the
+   return type, because changing those after people import them costs a release and a changelog
+   entry. What was left, because adding it later breaks nobody:
+
+   - **Input validation.** Pass a 1-D array, or a date as `"2025-05-01"` where a token is
+     wanted, and you currently get a traceback out of `rasterio` rather than a message naming
+     what you did wrong. This is a real cost, accepted for a deadline, not an oversight.
+   - **Docstrings written for a stranger** — someone who has never seen PRISM's package layout,
+     rather than someone who already knows what a `.stn.csv` is.
+   - **Tests of the builders themselves.** They are currently exercised only through the tests
+     that happen to use them, plus a handful of direct checks; each parameter is not pinned.
+
 A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
 tracked in the build sequence (§11), not here.
 

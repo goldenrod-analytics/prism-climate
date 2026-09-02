@@ -127,6 +127,26 @@ written contract is their only coupling, and it is reproduced identically in bot
   `prism_grid_count` / `prism_provisional_cutoff` are omitted (with a loud warning). Treat these three
   as *may be absent*.
 
+## Testing against it
+
+If you are building something on top of `prism-climate`, `prism_climate.testing` gives you
+synthetic PRISM packages to test against, so you neither fake at your own seam nor commit a
+real PRISM grid:
+
+```python
+from prism_climate.testing import build_grid_zip, build_dataarray
+
+grid = build_grid_zip(element="tmin", date="20250501", res="800m")
+grid.content  # the .zip bytes, as PRISM would serve them
+
+cube = build_dataarray(element="tmin", dates=["20250501", "20250502"])
+```
+
+`build_grid_zip` stands in for a download. `build_dataarray` returns a contract-shaped
+`(time, y, x)` array built through the real decoder, so it cannot drift from what a fetch
+actually produces — that is the one to test against if you consume the output rather than
+the input.
+
 ## Citing PRISM
 
 If you use PRISM data (including through this package), cite the PRISM Climate Group. See PRISM's
