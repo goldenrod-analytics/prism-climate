@@ -712,21 +712,25 @@ It is cheap to settle. PRISM serves one `.zip` per date in a per-year directory,
 year's listing and differencing it against the calendar answers it outright — no sampling.
 
 **Probe.** `probe_record_completeness.py`, 2026-09-02. Directory listings only; no grid
-downloaded over either transport, so it spends nothing and can be re-run freely.
+downloaded over either transport, so it spends nothing against the download budget. Paced at
+0.4 s between requests anyway — PRISM blocks by IP, and 261 listings in a burst is not how to be
+a good guest.
 
-**Finding: there are no gaps.**
+**Finding: there are no gaps. 29,218 element-days checked, every one served.**
 
-| check | result |
-| --- | --- |
-| `tmax` 800m, 1981 / 1990 / 2005 / 2015 / 2025 | 365 of 365 each |
-| `tmax` 800m, 2024 (leap) | 366 of 366 |
-| `tmin`, `tmax`, `tmean`, `tdmean`, `ppt`, `vpdmin`, `vpdmax` — 1981 | 365 of 365 each |
-| `tmax` 800m, 1980 (before the record) | no directory — HTTP 404 |
+| sweep | coverage | result |
+| --- | --- | --- |
+| A | `tmax` 800m, **every year 1981–2025** | 16,436 of 16,436 days served |
+| B | all seven elements — `tmin`, `tmax`, `tmean`, `tdmean`, `ppt`, `vpdmin`, `vpdmax` — at 1981, 1995, 2005, 2015, 2024 | 12,782 of 12,782 element-days served |
+| C | `tmax` 800m, 1980 (before the record) | no directory — HTTP 404 |
 
-Every date of every year checked is served, for every element, from the first year of record
-onward. Spot-checks elsewhere agree: `tmin`/`ppt` 2005 and `tmax` at 4km 2005 are all complete,
-and 2026 lists 244 files on 2026-09-02 — day 245 of the year, so complete through yesterday,
-which is the ~1-day publication lag §4 already recorded.
+Sweep A is the strong claim: not "we looked at some years" but every day of the entire daily
+record for one element, enumerated and differenced against the calendar. Sweep B shows the result
+is not a property of `tmax` alone. Leap years are included and correct (366 in 2024).
+
+Spot-checks elsewhere agree: `tmax` at 4km for 2005 is complete, and 2026 listed 244 files on
+2026-09-02 — day 245 of the year, so complete through yesterday, which is the ~1-day publication
+lag §4 already recorded.
 
 **What this falsifies.** "A gap in PRISM's record" is not a condition that occurs. For a date
 that is in range and already published, PRISM has the grid. So a `550`/`404` from the file tree
