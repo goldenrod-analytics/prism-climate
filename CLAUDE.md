@@ -187,7 +187,9 @@ Trunk-based: feature branches and `main`.
 ### Repository settings, for reference
 
 - **`main` is protected, with no bypass actors.** A direct push fails for everyone, admins
-  included. "Branch first" is now enforced rather than remembered.
+  included. "Branch first" is now enforced rather than remembered. Force-pushing and deleting
+  are blocked too — but on `main` only. Feature branches take a `--force-with-lease` freely,
+  which the stacked-rebase recipe below depends on.
 - **CI must pass**: `lint`, `test` on 3.11 through 3.13, and `sdist-roundtrip`.
 - **A pull request is required. Approvals are not**, deliberately: the review gate here is the
   test-list conversation, which happens before code exists. Requiring a second human on a
@@ -195,7 +197,17 @@ Trunk-based: feature branches and `main`.
 - **Branches are not required to be up to date with `main`**, so a branch created before another
   pull request merged is not blocked. That rule costs a full cycle to discover and buys little at
   this traffic.
-- **Unresolved review threads block merge.**
+- **Unresolved review threads block merge — and either the author or the reviewer may resolve
+  them.** The block is deliberate: a thread is a specific question, and letting a pull request
+  merge over one loses the answer. Who may clear it is the part worth stating, because the usual
+  convention is that only the reviewer resolves, and that convention assumes more people than
+  this repository has.
+
+  Leaving it to the reviewer alone would put back exactly the dependency the approvals rule
+  above declines to take on: one open thread, one person unavailable, and the work waits. So the
+  author may resolve a thread on their own pull request once they have answered it. Answer
+  first — resolving is not a way to clear the queue, and an unanswered thread that disappears is
+  worse than one that blocks.
 - **Merged branches are deleted.**
 
 ### Stacked pull requests still need a manual rebase
