@@ -50,10 +50,19 @@ class DateOutOfRange(PermanentError):
 
 
 class GridUnavailable(PermanentError):
-    """No grid for the requested date, or none after retries — the terminal case.
+    """The server answered that the file is not there — an FTP ``550`` or an HTTP ``404``.
 
     A future date, a gap in PRISM's record, or a file absent from the tree. The library raises
     this rather than returning an empty grid; gap tolerance and imputation are the caller's job.
+
+    **Not** a transfer that failed. Both transports retry with backoff and raise
+    :class:`TransientError` when the attempts run out (``_fetch.py``), so exhausted retries never
+    arrive here. This docstring used to say "or none after retries", which described behaviour the
+    code has never had and led a consumer to plan around an ambiguity that does not exist.
+
+    The narrower question it does raise — a ``404`` is evidence the *file server* lacks the grid,
+    which is usually but not always evidence that *PRISM* lacks it — is open and recorded in
+    requirements §9.
     """
 
 

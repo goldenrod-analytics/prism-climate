@@ -709,6 +709,42 @@ day definition and date label.
    - **Tests of the builders themselves.** They are currently exercised only through the tests
      that happen to use them, plus a handful of direct checks; each parameter is not pinned.
 
+4. **Does a `404` prove PRISM has no grid? — open, raised 2026-09-02.** A downstream integrator
+   building a multi-decade backfill asked whether `GridUnavailable` conflates "PRISM never
+   published this day" with "the transfer failed", which would make a day lost to a bad network
+   afternoon indistinguishable from a genuine gap — so a durable store either retries real gaps
+   forever or accepts holes that were only ever its own transfer failing.
+
+   **The premise was wrong and the docstring caused it.** Both transports retry with backoff and
+   raise `TransientError` when attempts run out (`_fetch.py`); `GridUnavailable` is raised in
+   exactly two places, an FTP `550` and an HTTP `404`. Nothing reaches it through retry
+   exhaustion. The docstring said "or none after retries", which was never true; corrected in the
+   same change as this note.
+
+   **What survives is narrower.** A `404` is evidence the *file server* lacks the grid, which is
+   usually but not always evidence that *PRISM* lacks it. `_LiveFetcher.grid` falls back to the
+   HTTPS mirror when FTP fails transiently, so an FTP wobble plus a lagging or incomplete mirror
+   records a permanent gap for a grid PRISM has. Unquantified: nobody has observed the mirror
+   disagreeing with the FTP tree, and a probe would have to catch it mid-lag.
+
+   **The shape to decide between.**
+
+   - *Leave it.* The hierarchy is already true; the misleading sentence is gone.
+   - *Disambiguate on failure only.* When a download `404`s, ask `releaseDate` whether PRISM
+     claims the grid exists; if it does, raise `TransientError` instead. One extra call on the
+     failure path, the happy path untouched, and metadata stays best-effort.
+   - *Consult metadata first* (what was proposed). Makes the distinction structural, but it
+     **contradicts a decision on record**: metadata is deliberately best-effort so an outage does
+     not stop a grid downloading (design.md §7, an explicit reversal of an earlier abort-the-fetch
+     choice). Treating "no record" as `GridUnavailable` would make a metadata outage look like
+     PRISM has no grids at all — the same failure, pointed the other way and far larger.
+   - *Attach the fact* — `GridUnavailable` carrying `prism_has_grid: bool | None`. Needs the same
+     extra call as the second option while leaving an exception whose name says permanent
+     describing a condition that is not.
+
+   Blocked on a decision, not on information. Discussion is on the pull request that implemented
+   the library.
+
 A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
 tracked in the build sequence (§11), not here.
 
