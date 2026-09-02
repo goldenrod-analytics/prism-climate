@@ -654,8 +654,9 @@ class Destination:
         cutoffs: dict[str, tuple[str | None, str | None]] = {}
         requested = 0
         fetched_count = 0
-        # A gap in PRISM's record does not end the range: collect it and carry on, then raise once
-        # at the end with the whole list, so a caller resumes in one catch rather than one per gap.
+        # A date the file tree will not serve does not end the range: collect it and carry on, then
+        # raise once at the end with the whole list, so a caller resumes in one catch rather than
+        # one per absence. (Not "a gap in PRISM's record" — there are none, findings.md §7.)
         stored_now: list[GridKey] = []
         missing: list[GridKey] = []
         for element in elements:

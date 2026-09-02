@@ -298,7 +298,7 @@ class Store:                        # a directory on disk; open() reads its mani
 - **A directory of cropped grids plus one `manifest.json`.** Each grid is stored cropped to the
   destination extent (the flow figure, §1), with its ancillary files kept as provenance (the
   preserve-ancillary-files requirement, F7). No
-  eviction, no size limits, no SQLite index — those are deferred (requirements §9). The format that
+  eviction, no size limits, no SQLite index — those are deferred (`docs/todo.md`). The format that
   was an open call is settled by the FTP swap: the plainest thing that works, so a concrete `Store`
   replaces the pluggable `CacheBackend` protocol the HTTP design carried.
 - **The content hash is of the *full downloaded* `.tif`, computed before cropping**, so
@@ -385,7 +385,7 @@ class Destination:
 - **`replace=True`** re-fetches grids PRISM has re-released (a version bump); it is atomic per grid, so
   a half-finished replacement never leaves a date missing entirely.
 - **`open` on a remote URI is read-only.** Building a destination locally, publishing it to object
-  storage, and opening it read-only from a URI is a deferred capability (requirements §9); the library
+  storage, and opening it read-only from a URI is a deferred capability (`docs/todo.md`); the library
   never writes to a remote store, so a remote handle raises on `fetch`/`remove`/`destroy`.
 - **Configuration and concurrency.** The `Destination` *is* the configured object — there is no
   separate `Client`. Pacing and the anonymous-FTP identity are set by argument, with an environment
@@ -536,7 +536,7 @@ PrismClimateError
   what reshaped `_fetch`, `_store`, `_subset`, and the public API above.
 - **Store format — a directory of cropped grids plus one `manifest.json`.** This settles the
   cache-format question: with no mandatory cache there is no case for a SQLite index, so the plainest
-  thing wins; eviction, size limits, and an index are deferred (requirements §9).
+  thing wins; eviction, size limits, and an index are deferred (`docs/todo.md`).
 - **API shape — the destination handle.** The old "`Client` object vs. module-level functions"
   question resolves to a single answer: module-level `fetch`/`open` return a `Destination` that *is*
   the configured object (§2). Configuration is by argument, with an environment variable only for a
@@ -692,7 +692,7 @@ one shape now, not one per grid count.
   cover the *uncompressed* bytes, so they survive a change of compression setting. This lives in
   the manifest only — it describes the store, not the data, so the §3 contract is untouched.
 - **A gap no longer ends a range: attempt everything, then raise once.** *(2026-09-02.)*
-  PRISM's record has genuine gaps, and the first one used to end the whole fetch. Everything
+  A date the file tree will not serve used to end the whole fetch at the first one. Everything
   already downloaded stayed on disk, so nothing was lost — but a caller was left writing a
   loop with one iteration per gap, around exactly the multi-hour operation resumability was
   meant to make unnecessary, with no way to know how many iterations were coming. A fetch now
@@ -738,7 +738,7 @@ one shape now, not one per grid count.
   matching how the rest of the API speaks; and a small `GridZip` object rather than a bare
   `tuple[bytes, str]`, so it can gain a field without breaking callers who unpacked two values.
   Validation, stranger-facing docstrings and tests of each builder parameter are deliberately
-  deferred and written down as such (requirements §9) — adding them later breaks nobody.
+  deferred and written down as such (`docs/todo.md`) — adding them later breaks nobody.
 - **`py.typed` ships.** *(2026-09-02.)* Without the PEP 561 marker a consumer's type checker
   treats every import from this package as `Any`, so `mypy --strict` passing here does nothing
   for anyone downstream. It also made accepting `datetime.date` pointless: the whole reason for
@@ -755,6 +755,15 @@ one shape now, not one per grid count.
   `prism_*` field is absent — nothing, so a metadata outage at fetch cannot block an analysis
   later. Names are unchanged; `prism_day_definition` is in the core by function while carrying
   a `prism_` prefix by name, which is historical rather than a signal.
+- **The premise under this was false, and is corrected rather than rebuilt on.**
+  *(2026-09-02.)* Both the requirements clause and the decision above spoke of "gaps in
+  PRISM's record". There are none — `probe_record_completeness.py` enumerated every date of
+  six years for `tmax` and of 1981 for all seven elements, and every one is served
+  (findings.md §7). So collecting absences across a range is still useful, but for different
+  reasons than it was built for: a date not published yet, a request built wrong, or a fault
+  in the file tree. Two of those three are closer to transient than permanent, which is the
+  opposite of how `GridUnavailable` is classified. What the error should be called, and
+  whether it should stay permanent, is open — `todo.md`.
 - **Version status splits along the network boundary: one offline reader, one online check.** The
   manifest already records each grid's release date and grid count at fetch, so reporting the version
   status of stored grids needs no network. `Destination.release_info()` reads it straight from the

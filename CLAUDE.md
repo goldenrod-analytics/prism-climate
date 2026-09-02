@@ -119,8 +119,8 @@ that premise. What survives the reversal, and why:
 
 - **Still whole-file, never byte-range.** No `/vsicurl`, `/vsizip`, partial-COG, or byte-range reads.
   A grid is a zipped COG fetched whole — foreclosed by the file's shape, not by the rate limit, so
-  this stands. (Reading a bare COG read-only from object storage is a *deferred* capability, `docs/requirements.md`
-  §9, not a live fetch path.)
+  this stands. (Reading a bare COG read-only from object storage is a *deferred* capability, `docs/todo.md`,
+  not a live fetch path.)
 - **Files: FTP primary, HTTPS mirror fallback.** All files — grids *and* normals — come from PRISM's
   directory tree: FTP at `prism.oregonstate.edu` first, the HTTPS mirror at `data.prism.oregonstate.edu`
   when FTP can't connect. Neither is rate-limited. The web service (`services.nacse.org`) is

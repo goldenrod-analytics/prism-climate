@@ -227,7 +227,7 @@ than defaulting.
 
 This library fetches the four solar variables **only** as normals (F8, at 800m) in 0.1. Two of them —
 `soltotal` and `solslope` — also appear as **AN time-series** grids, including at 4km
-(probes/findings.md §5); solar *time-series* is out of scope for 0.1 (deferred, §9). Their units, the
+(probes/findings.md §5); solar *time-series* is out of scope for 0.1 (deferred — `todo.md`). Their units, the
 least-documented of the set, were read from live normals downloads on 2026-08-27 and match the values
 above (probes/findings.md §3).
 
@@ -255,7 +255,7 @@ same COG grid-package `.zip`, but reached and keyed differently from the time-se
   (`soltotal`, `solslope`, `solclear`, `soltrans`), for region `us` and **at 800m** (the solar
   *normals* are 800m only). (`soltotal`/`solslope` also exist as AN time-series grids, including at
   4km — findings §5 — but the library fetches solar only as normals in 0.1; solar time-series is
-  deferred, §9.)
+  deferred — see `todo.md`.)
 - **Keyed by a 2020 placeholder year, at daily or monthly timestep.** The period token uses 2020 as a
   stand-in year: daily `2020MMDD`, monthly `2020MM`, annual `2020`. Timesteps are **daily and monthly**
   only — there is no `annual` directory; the annual normal is the bare-year file inside the `monthly/`
@@ -569,8 +569,11 @@ old rate-limit machinery is gone; what remains is being a good citizen and faili
 names what was requested. The library **never** returns an empty grid, a placeholder, or an
 all-`NaN` array in place of data it could not fetch — a silent empty result would flow downstream as
 if it were real. Specific cases:
-- **No grid available for the date** — a future date, or a gap in PRISM's record → raise, naming the
-  date and element, rather than returning an empty array.
+- **No grid available for the date** — raise, naming the date and element, rather than returning
+  an empty array. This clause used to say "a future date, **or a gap in PRISM's record**". There
+  are no gaps: every date of every year probed is served, for every element, from 1981 onward
+  (findings.md §7). What actually produces this error is a date not published yet, a request
+  built wrong, or a fault in the file tree — see the open question in `todo.md`.
 - **Date outside the served range** — a daily date before 1981-01-01, or monthly/annual before 1895
   → raise "out of range for this timestep."
 - **Unrecognized element, region, or resolution** → raise, as with units (§2) — never default. A
@@ -671,12 +674,12 @@ deferred, read-only capability (§9), not part of 0.1.
 
 ---
 
-## 9. Open items, deferrals, and decisions on record
+## 9. Decisions on record
 
-Genuinely-open work is short — see **Still to do** below. Most early decisions are settled and folded
-into the body of this document; this section keeps only what is still to do, what is deliberately
-deferred to a later release, and a compact record of the decisions worth pointing back to. On
-anything still marked a DECISION, **stop and ask** rather than choosing a default.
+What is **not** done yet lives in [`todo.md`](todo.md): work still owed for 0.1, decisions
+somebody has to take, and features deliberately deferred. This section keeps only the decisions
+already made — a requirements document says what the library must do, and that ages on a
+different clock from a list of what is not finished.
 
 **Probes vs. tests.** Some questions about PRISM can only be settled by watching the live service —
 the day boundary, the rate-limit behaviour, the normals endpoint. We answer those with **probes**
@@ -686,69 +689,6 @@ a probe never runs in CI and never ships. The one crossing point is `tests/test_
 which turns the day-boundary probe's result into a format check that a decoded grid carries PRISM's
 day definition and date label.
 
-### Still to do
-
-1. **Claim the PyPI name and configure the pending Trusted Publishers** on PyPI *and* TestPyPI, keyed
-   on the four constants that must never change once the publisher is configured (§10, packaging §2):
-   org `goldenrod-analytics`, repo `prism-climate`, workflow `publish.yml`, environment `pypi`.
-2. **Release timing** — governed by the release policy in `packaging-handoff.md` (and the private
-   `distribution-options.md`). The name is claimed with a real, minimal, tested `0.1.0`, **not** a
-   placeholder squat.
-
-3. **Harden `prism_climate.testing` before 1.0.** The fixture builders were published in a
-   deliberately half-finished state, so downstream integration work could stop faking at its own
-   seam. What was done now is the part that is expensive later: the parameter names and the
-   return type, because changing those after people import them costs a release and a changelog
-   entry. What was left, because adding it later breaks nobody:
-
-   - **Input validation.** Pass a 1-D array, or a date as `"2025-05-01"` where a token is
-     wanted, and you currently get a traceback out of `rasterio` rather than a message naming
-     what you did wrong. This is a real cost, accepted for a deadline, not an oversight.
-   - **Docstrings written for a stranger** — someone who has never seen PRISM's package layout,
-     rather than someone who already knows what a `.stn.csv` is.
-   - **Tests of the builders themselves.** They are currently exercised only through the tests
-     that happen to use them, plus a handful of direct checks; each parameter is not pinned.
-
-4. **Does a `404` prove PRISM has no grid? — open, raised 2026-09-02.** A downstream integrator
-   building a multi-decade backfill asked whether `GridUnavailable` conflates "PRISM never
-   published this day" with "the transfer failed", which would make a day lost to a bad network
-   afternoon indistinguishable from a genuine gap — so a durable store either retries real gaps
-   forever or accepts holes that were only ever its own transfer failing.
-
-   **The premise was wrong and the docstring caused it.** Both transports retry with backoff and
-   raise `TransientError` when attempts run out (`_fetch.py`); `GridUnavailable` is raised in
-   exactly two places, an FTP `550` and an HTTP `404`. Nothing reaches it through retry
-   exhaustion. The docstring said "or none after retries", which was never true; corrected in the
-   same change as this note.
-
-   **What survives is narrower.** A `404` is evidence the *file server* lacks the grid, which is
-   usually but not always evidence that *PRISM* lacks it. `_LiveFetcher.grid` falls back to the
-   HTTPS mirror when FTP fails transiently, so an FTP wobble plus a lagging or incomplete mirror
-   records a permanent gap for a grid PRISM has. Unquantified: nobody has observed the mirror
-   disagreeing with the FTP tree, and a probe would have to catch it mid-lag.
-
-   **The shape to decide between.**
-
-   - *Leave it.* The hierarchy is already true; the misleading sentence is gone.
-   - *Disambiguate on failure only.* When a download `404`s, ask `releaseDate` whether PRISM
-     claims the grid exists; if it does, raise `TransientError` instead. One extra call on the
-     failure path, the happy path untouched, and metadata stays best-effort.
-   - *Consult metadata first* (what was proposed). Makes the distinction structural, but it
-     **contradicts a decision on record**: metadata is deliberately best-effort so an outage does
-     not stop a grid downloading (design.md §7, an explicit reversal of an earlier abort-the-fetch
-     choice). Treating "no record" as `GridUnavailable` would make a metadata outage look like
-     PRISM has no grids at all — the same failure, pointed the other way and far larger.
-   - *Attach the fact* — `GridUnavailable` carrying `prism_has_grid: bool | None`. Needs the same
-     extra call as the second option while leaving an exception whose name says permanent
-     describing a condition that is not.
-
-   Blocked on a decision, not on information. Discussion is on the pull request that implemented
-   the library.
-
-A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
-tracked in the build sequence (§11), not here.
-
-### Decisions on record
 
 Resolved decisions, kept here as a short index — the detail lives where noted, and every probe is
 dated in `probes/findings.md`.
@@ -769,31 +709,6 @@ dated in `probes/findings.md`.
   endpoint — are all folded into the verified-facts section (§2) and the data contract (§3). Two
   probes remain queued, each only if its deferred feature is taken up: the `prior_versions/` check
   (normals version selection) and the solar time-series check.
-
-### Deferred to a later release (post-0.1, in scope eventually)
-
-Distinct from the non-goals (§8, out of scope on principle) and the still-to-do items above (which we
-intend to finish for 0.1): these are features the library would take, deliberately held out of 0.1.
-Each records *why* and *what it waits on*, so a deferral is never a bare mention.
-
-| Feature | Why deferred | Waits on |
-| --- | --- | --- |
-| Unit conversion (°C→°F, opt-in) | keeps 0.1's "reads units, never infers" guarantee clean | a real user need; explicit, never a default, never in the §3 contract |
-| Normals version selection (older vintages) | 0.1 serves the current 1991–2020 vintage; default stays newest | a probe of the mirror's `prior_versions/` (queued) |
-| Solar time-series variables (`soltotal`, `solslope`) | 0.1 fetches solar only as normals (F8); these two exist as AN time-series grids incl. 4km (findings §5) but are unverified as a time-series product | mostly a **probe + docs update**: probe the solar time-series (which of the four variables, which resolutions, the date range, and whether `gridCount`/`releaseDate` cover them — if not, F4 needs a solar special-case), then fold the result into §2, add them to the time-series element set, and add units-map entries (the fetch/decode machinery is already variable-agnostic). Queued |
-| Remote read (open a published destination read-only from a URI) | 0.1 fetches over FTP to a local directory; opening one from object storage is a separate read path | read-only remote `open()` via `fsspec`; the library still never *writes* to a remote store (§8). Reading a bare COG by byte-range from object storage is the one deferred item that touches the (now narrowed) no-partial-reads boundary (CLAUDE.md) |
-| int16 grid storage | ~halves a multi-decade archive; irrelevant for a few days | a probe of PRISM's COG compression; opt-in only, never a default |
-| Internal chunking / overviews | faster local clips if PRISM's COGs aren't internally tiled | a probe of the COG layout |
-| Direct shapefile (`.shp`) reading | shapely, GeoJSON paths, and geopandas duck-typing already cover geometry input | `pyogrio` as an optional extra, only if asked |
-| Async / concurrent fetching | sync matches the serial, paced fetch discipline; parallelism is deliberately discouraged | a real concurrency need — *not* resume, which is already in 0.1 (F2, §6) |
-| Repair version metadata for already-stored grids | when the release-date/grid-count service is unavailable at fetch time, 0.1 stores the grid, warns loudly, and leaves the version fields (release date, grid count, provisional cutoff) absent. A re-run skips a grid that is already on disk, so it never backfills that metadata — unlike a *missing* grid, which resumable fetch does re-fetch (F2). Filling it in today means `fetch(replace=True)`, which needlessly re-downloads the grid | a manifest-only repair pass that re-queries the metadata service for stored grids whose version fields are absent and updates the manifest with no re-download — most of the query work already exists in `check_updates` |
-
-Not on this list on purpose: **resumable fetches** are already in 0.1 (F2, §6 — a re-run skips what's
-already stored and continues from the first missing date); the **FTP transport** is resolved (see
-Decisions on record, above), not deferred; and the **API shape** is finalized in the design spec, not
-held back.
-
----
 
 ## 10. Repository structure & packaging (per `packaging-handoff.md`)
 
