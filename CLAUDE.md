@@ -19,10 +19,19 @@ degree days** — that is `gddkit` — and must never add another data source.
 must do; a later `docs/design.md` will say *how*. When a document and the code disagree, that
 disagreement is a bug worth fixing — don't let it stand.
 
-Two shared documents own things this repo must not re-derive: `docs/context/packaging-handoff.md`
-(build backend, `pyproject.toml`, Trusted Publishing, CI, release policy, and repository hygiene
-across both packages — read it before touching packaging) and `distribution-options.md` (release
-timing; this is the deferred package — still in Google Drive).
+Two shared documents own things this repo must not re-derive, and they live in
+**`docs/context/shared/`** — one canonical copy, which `gddkit` reads through a directory junction
+rather than holding a second copy that can drift:
+
+- **`packaging-handoff.md`** — build backend, `pyproject.toml`, Trusted Publishing, CI, versioning,
+  release policy and repository hygiene across both packages. Read it before touching packaging.
+  Its §8 is the authoritative release sequencing.
+- **`distribution-options.md`** — the options behind that sequencing, and why. Partly superseded;
+  read it after §8, not instead of it.
+
+Both are gitignored: they carry client context and must never be committed. So they are absent from
+a fresh clone and have to be brought across by hand — notes on a machine, not part of the
+repository.
 
 ---
 
@@ -145,15 +154,17 @@ numerical semantics. See `docs/requirements.md` §5.
 - No credentials, tokens, or keys anywhere in the repo — including config or environment files
   checked into git. Releasing to PyPI uses Trusted Publishing via OIDC, so a long-lived PyPI
   token should not exist in the first place. Secret scanning runs as a pre-commit hook
-  (`gitleaks`/`detect-secrets`), not as a discipline. **The repository is private today and goes
-  public at release** — so git history written now is history a stranger reads later, and there is
-  no cleanup pass between the two. This matters from the first commit.
-- No client names, client-supplied data, or outputs derived from them. Private now, public
-  later — see above.
+  (`gitleaks`/`detect-secrets`), not as a discipline. **The repository is private, and stays private
+  until the current client engagement is over** — which comes after both packages reach a first
+  minimal implementation (`shared/packaging-handoff.md` §8). It goes public then, with no cleanup
+  pass in between: git history written now is history a stranger reads later. This matters from the
+  first commit.
+- No client names, client-supplied data, or outputs derived from them. Private now, public after
+  the engagement — see above.
 - **Default to synthetic test fixtures.** Do **not** commit a real PRISM grid (even a small
   cropped one) as a fixture without first verifying PRISM's terms permit redistribution — their
   terms require acknowledgment and the redistribution stance is unsettled. If a real grid is
-  ever used, record the terms check in a comment beside it (`packaging-handoff.md` §3).
+  ever used, record the terms check in a comment beside it (`shared/packaging-handoff.md` §3).
 
 ---
 
@@ -174,5 +185,5 @@ numerical semantics. See `docs/requirements.md` §5.
 Trunk-based: feature branches and `main`.
 
 - Commit or push only when asked. If on `main`, branch first.
-- `packaging-handoff.md` owns CI, versioning, and release policy for both packages — defer to
-  it for the specifics rather than re-deriving them here.
+- `docs/context/shared/packaging-handoff.md` owns CI, versioning, and release policy for both
+  packages — defer to it for the specifics rather than re-deriving them here.
