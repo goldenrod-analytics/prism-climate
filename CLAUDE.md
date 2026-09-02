@@ -145,9 +145,11 @@ numerical semantics. See `docs/requirements.md` §5.
 - No credentials, tokens, or keys anywhere in the repo — including config or environment files
   checked into git. Releasing to PyPI uses Trusted Publishing via OIDC, so a long-lived PyPI
   token should not exist in the first place. Secret scanning runs as a pre-commit hook
-  (`gitleaks`/`detect-secrets`), not as a discipline. The repo is public and its history is
-  permanent, so this matters from the first commit.
-- No client names, client-supplied data, or outputs derived from them. This repo is public.
+  (`gitleaks`/`detect-secrets`), not as a discipline. **The repository is private today and goes
+  public at release** — so git history written now is history a stranger reads later, and there is
+  no cleanup pass between the two. This matters from the first commit.
+- No client names, client-supplied data, or outputs derived from them. Private now, public
+  later — see above.
 - **Default to synthetic test fixtures.** Do **not** commit a real PRISM grid (even a small
   cropped one) as a fixture without first verifying PRISM's terms permit redistribution — their
   terms require acknowledgment and the redistribution stance is unsettled. If a real grid is
