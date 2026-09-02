@@ -691,6 +691,34 @@ one shape now, not one per grid count.
   re-hashing every file on every decode is a cost paid constantly for a rare event. The hashes
   cover the *uncompressed* bytes, so they survive a change of compression setting. This lives in
   the manifest only — it describes the store, not the data, so the §3 contract is untouched.
+- **A gap no longer ends a range: attempt everything, then raise once.** *(2026-09-02.)*
+  PRISM's record has genuine gaps, and the first one used to end the whole fetch. Everything
+  already downloaded stayed on disk, so nothing was lost — but a caller was left writing a
+  loop with one iteration per gap, around exactly the multi-hour operation resumability was
+  meant to make unnecessary, with no way to know how many iterations were coming. A fetch now
+  attempts every date, collects the ones PRISM has no grid for, and raises `IncompleteFetch`
+  once at the end carrying `stored` and `missing`. One call, one catch, and nothing left to
+  retry.
+
+  Three things this deliberately keeps. It still **raises**: gap tolerance and imputation are
+  the caller's job, and a destination with holes should only be reachable through code that
+  visibly caught something. "Keep going" means past *this grid does not exist*, not past *the
+  network fell over* — a `TransientError` still aborts on the spot, or an outage on day three
+  of a 16,000-day backfill would report the remaining 15,997 as absent from PRISM's record,
+  which is false and expensive. And it is **one type for every fetch**, single-date included:
+  a caller that had to know how many dates it asked for before it could read the failure
+  would be branching on shape again, and that branch lands in the repair pass that re-fetches
+  one revised day — the same argument, and the same landing place, as promoting per-date
+  provenance for one date as for many.
+
+  `IncompleteFetch` subclasses `GridUnavailable` rather than `PermanentError` directly. It is
+  a requested grid being unavailable, only plural, so an existing `except GridUnavailable`
+  keeps working while a caller that means to read `missing` catches it precisely.
+- **`AlreadyPresentWarning` fires on "everything is already here", not "nothing was
+  downloaded".** *(2026-09-02.)* Those were the same condition until a gap stopped ending the
+  range. Re-running a range whose gap is still a gap downloads nothing while one grid is
+  genuinely absent, so the old trigger would have said every requested grid was present in
+  the same breath as the exception said one was not.
 - **Version status splits along the network boundary: one offline reader, one online check.** The
   manifest already records each grid's release date and grid count at fetch, so reporting the version
   status of stored grids needs no network. `Destination.release_info()` reads it straight from the

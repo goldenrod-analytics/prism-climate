@@ -39,6 +39,7 @@ from ._errors import (
     AlreadyPresentWarning,
     DateOutOfRange,
     GridUnavailable,
+    IncompleteFetch,
     MalformedPackage,
     PermanentError,
     PrismClimateError,
@@ -85,6 +86,7 @@ __all__ = [
     "PermanentError",
     "DateOutOfRange",
     "GridUnavailable",
+    "IncompleteFetch",
     "UnknownElement",
     "UnknownRegion",
     "UnknownResolution",
@@ -648,6 +650,10 @@ class Destination:
         cutoffs: dict[str, tuple[str | None, str | None]] = {}
         requested = 0
         fetched_count = 0
+        # A gap in PRISM's record does not end the range: collect it and carry on, then raise once
+        # at the end with the whole list, so a caller resumes in one catch rather than one per gap.
+        stored_now: list[GridKey] = []
+        missing: list[GridKey] = []
         for element in elements:
             for date in dates:
                 requested += 1
@@ -663,7 +669,14 @@ class Destination:
                 mirror_url = _endpoints.mirror_grid_url(
                     element, date, res=res, region=region, dataset=dataset
                 )
-                fetched = self._fetch_bytes(ftp_url=ftp_url, mirror_url=mirror_url)
+                try:
+                    fetched = self._fetch_bytes(ftp_url=ftp_url, mirror_url=mirror_url)
+                except GridUnavailable:
+                    # PRISM has no grid for this date. A TransientError is deliberately not caught
+                    # here: an outage is not evidence of a gap, and treating it as one would report
+                    # every remaining date as absent from the record.
+                    missing.append(key)
+                    continue
                 record, record_reason = self._release_record(element, date, res, region)
                 release_date = record.release_date if record else None
                 grid_count = record.grid_count if record else None
@@ -717,12 +730,30 @@ class Destination:
                     keep_station_list=keep_station_list,
                 )
                 fetched_count += 1
-        if requested and fetched_count == 0 and not replace:
+                stored_now.append(key)
+
+        # "everything is already here", not "nothing was downloaded". Those came apart once a gap
+        # stopped ending the range: re-running a range whose gap is still a gap downloads nothing
+        # while one grid is genuinely absent, and the old trigger would have said every requested
+        # grid was present in the same breath as the exception said one was not.
+        if requested and not missing and fetched_count == 0 and not replace:
             warnings.warn(
                 f"all {requested} requested grids are already present; nothing was fetched. "
                 "Pass replace=True to re-download.",
                 AlreadyPresentWarning,
                 stacklevel=3,
+            )
+        if missing:
+            gaps = ", ".join(f"{key[0]} {key[3]}" for key in missing[:5])
+            if len(missing) > 5:
+                gaps += f", and {len(missing) - 5} more"
+            raise IncompleteFetch(
+                f"PRISM has no grid for {len(missing)} of the {requested} requested: {gaps}. "
+                f"The other {len(stored_now)} were stored, and everything PRISM does have is on "
+                f"disk — reopen it with prism_climate.open({str(self._store.path)!r}). What a gap "
+                "means is yours to decide; see this error's `missing` and `stored`.",
+                stored=stored_now,
+                missing=missing,
             )
 
     def _warn_if_vintage_replaced(self, key: GridKey, new_release_date: str | None) -> None:

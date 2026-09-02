@@ -146,8 +146,9 @@ def test_destination_fetch_element_list_extends(tmp_path) -> None:
 
 
 def test_fetch_partial_failure_keeps_earlier_variables(tmp_path) -> None:
-    # if one variable's download fails, the ones already fetched stay on disk and the call raises
-    # naming the failure — never a silently partial destination (design §7).
+    # if one variable has no grid, the ones already fetched stay on disk and the call raises naming
+    # the gap — never a silently partial destination (design §7). Still catchable as the broader
+    # GridUnavailable, which is what `IncompleteFetch` subclasses.
     class FailOnTmax(FakeFetcher):
         def grid(self, *, ftp_url: str, mirror_url: str):
             if "_tmax_" in ftp_url:
