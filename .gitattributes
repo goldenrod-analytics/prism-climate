@@ -1,0 +1,13 @@
+# Line endings are stored as LF and checked out as LF everywhere, including Windows.
+#
+# Without this, an editor on Windows can rewrite a whole file to CRLF and turn a
+# three-line change into a three-hundred-line diff — which happened here, and which
+# matters more than usual because this history goes public unedited at release.
+* text=auto eol=lf
+
+# Binary: git must never translate these, and diffing them is noise.
+*.png binary
+*.jpg binary
+*.zip binary
+*.tif binary
+*.pdf binary
