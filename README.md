@@ -11,8 +11,8 @@ provenance to reproduce a result later — and does basic local spatial subsetti
 > through this package is subject to PRISM's own [terms of use](https://prism.oregonstate.edu/terms/),
 > including their citation requirement (see [Citing PRISM](#citing-prism) below).
 
-> **Status: pre-release / work in progress.** The repository is scaffolded; the public API below
-> is planned, not yet implemented. See
+> **Status: pre-release.** The library is implemented and tested against synthetic fixtures; it has
+> not yet had its first PyPI release. Being `0.x`, the API may still change. See
 > [`docs/requirements.md`](https://github.com/goldenrod-analytics/prism-climate/blob/main/docs/requirements.md)
 > for the full specification.
 
@@ -22,7 +22,41 @@ provenance to reproduce a result later — and does basic local spatial subsetti
 pip install prism-climate
 ```
 
-(Not yet published to PyPI.)
+Not yet published to PyPI. Until the first release, install from source:
+
+```
+pip install git+https://github.com/goldenrod-analytics/prism-climate
+```
+
+## Quickstart
+
+```python
+import prism_climate as pc
+from shapely.geometry import box
+
+# A fetch defines a destination: an area + dates, written to a directory you manage.
+grids = pc.fetch(
+    "~/prism/nm",
+    element="tmin",
+    dates=["2024-05-01", "2024-05-08", "2024-05-15"],
+    geometry=box(-107.0, 34.5, -106.0, 35.5),  # shapely object, GeoJSON path, or GeoDataFrame
+    res="800m",
+)
+
+# Load to the data contract: a (time, y, x) DataArray with units, CRS, and provenance.
+da = pc.open("~/prism/nm").to_dataarray("tmin")  # reopen anytime; no session state
+da.attrs["units"]  # 'degC' — always set, never inferred
+
+# A nearest-cell point series → (time, point).
+series = grids.extract_points([(-106.6, 35.1)], element="tmin", ids=["ABQ"])
+
+# Version status of the grids you hold — read from the manifest, no network.
+info = grids.release_info(element="tmin")
+```
+
+A step-by-step walkthrough — masking, several variables, normals, and the version/staleness
+services — is in
+[`docs/getting-started.md`](https://github.com/goldenrod-analytics/prism-climate/blob/main/docs/getting-started.md).
 
 ## What it does
 
@@ -78,6 +112,18 @@ written contract is their only coupling, and it is reproduced identically in bot
 
   `gddkit` carries these into its own output, so an accumulated result stays traceable to the
   exact grids that produced it.
+
+- **Where the provenance lives depends on shape** *(⚠ pending `gddkit` confirmation; implemented and
+  in use)*. The table is the single-grid form — scalar attributes. In a **`(time, y, x)` cube** the
+  attributes that vary per date (`prism_release_date`, `prism_grid_count`, `prism_provisional_cutoff`,
+  `prism_dataset_type`, `content_sha256`, `fetch_datetime`) become **coordinates along `time`**, read
+  as `cube["prism_release_date"]`; the invariant ones stay attributes. In a **`Dataset` of several
+  variables** those coordinates are **prefixed with the variable name**
+  (`tmin_prism_release_date`, …), since a `Dataset` shares one coordinate namespace.
+- **A version attribute may be absent, never a silent `None`.** If PRISM's metadata service is
+  unreachable at fetch time, the grid is still delivered but `prism_release_date` /
+  `prism_grid_count` / `prism_provisional_cutoff` are omitted (with a loud warning). Treat these three
+  as *may be absent*.
 
 ## Citing PRISM
 

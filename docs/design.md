@@ -334,17 +334,17 @@ GeometryInput = BaseGeometry | Sequence[BaseGeometry] | str | Path | GeoDataFram
 PointInput    = tuple[float, float] | Point
 MaskMode      = Literal["outside", "inside"] | None
 
-def fetch(dest: str | Path, *, element: str, dates: str | Sequence[str],
+def fetch(dest: str | Path, *, element: str | Sequence[str], dates: str | Sequence[str],
           geometry: GeometryInput, res: str = "800m", region: str = "us",
           dataset: str = "an", buffer: float | None = None,
-          replace: bool = False) -> "Destination": ...
+          replace: bool = False) -> "Destination": ...   # element: one variable or a list
 def open(dest: str | Path) -> "Destination": ...      # read the manifest for a local destination directory
 def provisional_boundary(element: str, *, res: str = "800m", region: str = "us") -> str: ...
 
 class Destination:
     geometry: BaseGeometry                            # what this destination covers (from the manifest)
 
-    def fetch(self, *, element: str, dates: str | Sequence[str],
+    def fetch(self, *, element: str | Sequence[str], dates: str | Sequence[str],
               replace: bool = False) -> "Destination": ...        # extend; geometry inherited
     def fetch_normals(self, *, element: str, timestep: str, period: str) -> "Destination": ...
 
@@ -355,7 +355,8 @@ class Destination:
     def extract_points(self, points: Sequence[PointInput], *, ids: Sequence[str] | None = None,
                        crs: str = "EPSG:4326") -> xr.DataArray: ...            # (time, point)
 
-    def release_info(self, *, start: str, end: str) -> list[ReleaseInfo]: ... # HTTP metadata, no grid download
+    def release_info(self, *, element: str | None = None) -> list[ReleaseInfo]: ...  # from the manifest, no network
+    def check_updates(self, *, element: str | None = None) -> list[GridKey]: ...     # one ping: re-released grids
     def remove(self, *, dates=None, elements=None) -> list[GridKey]: ...      # returns what it removed
     def destroy(self) -> None: ...                                            # remove the whole destination
 ```
@@ -405,7 +406,7 @@ carrying the CRS, and the provenance attributes below.
 | `units` | the per-element units map in `_normalize` (never inferred) |
 | `prism_element`, `prism_region`, `prism_resolution` | the request |
 | `prism_release_date` | the `releaseDate` service (stored in the manifest) |
-| `prism_grid_count` | the `gridCount` service (not the package field) |
+| `prism_grid_count` | the web service — read from the `releaseDate` response's grid-count field (one call gets the release date and the count together); the `gridCount` endpoint returns the same number. Never the package's `PRISM_DATASET_RELEASE_NUMBER` field. |
 | `prism_provisional_cutoff` | the stable/provisional cutoff date when fetched — stored so a `provisional` flag stays re-evaluable (requirements §3, F4) |
 | `prism_dataset_type` | `PRISM_DATASET_TYPE` from `.info.txt`, verbatim |
 | `prism_day_definition` | the constant `"24h ending 1200Z on the labeled date"` |
@@ -424,7 +425,8 @@ stays the verbatim compound token.
 
 **`Dataset` attribute placement** (§7): because units and provenance differ per variable, they live
 on each member `DataArray`; only the facts shared by every variable in the set — region, resolution,
-date, day definition, package version, fetch time — go on the `Dataset`.
+day definition, package version — go on the `Dataset`. (`fetch_datetime` is *not* shared: it varies
+per grid, so it stays with the per-date provenance — see §7.)
 
 **Provenance survives a subset.** `crop_bbox`, `mask_geometry`, and `extract_points` carry the
 attributes through unchanged; the transform functions copy attributes explicitly rather than relying
@@ -490,8 +492,19 @@ PrismClimateError
 - Fixtures cover **both resolutions** (4km and 800m differ in size, and 800m is the native model
   output while 4km is upscaled) and **more than one variable** (units differ), so the tests exercise
   the real shape rather than a single case.
+- **A workflow (walkthrough) test at the public boundary.** Per-method unit tests answer "does each
+  method work in isolation?", called the way the *implementer* thinks — which let bugs hide in the
+  seam between the public API and a real user's sequence (a `remove` that ignored the dashed date form
+  the docs show; a `fetch` that took only one variable). `tests/test_walkthrough.py` closes that gap:
+  it walks the getting-started guide's public-API sequence the way a user types it — dashed dates,
+  element lists, chained calls, reopen/remove/destroy — asserting shapes and behaviour (not live
+  values) against the offline stand-ins. Two rules it encodes: **test the public method with its
+  documented input forms** (not the internal token form), and **exercise realistic multi-step
+  sequences**, not only isolated calls.
 - **CI runs everything here, offline.** Anything that needs the live service stays a probe, never a
-  test.
+  test. The one live counterpart to the walkthrough is `probes/probe_getting_started_smoke.py`, which
+  runs the guide's actual blocks against real PRISM and asserts the *values the guide prints*, so a
+  drift between the guide and reality fails loudly — run by hand before a release, never in CI.
 - **This section is the plan and the fixtures; the detailed list of tests for each module is still a
   conversation** held when that module is built (the primary review gate in `CLAUDE.md`).
 
@@ -536,6 +549,101 @@ PrismClimateError
   outputs, so any change that alters numbers fails a test and forces a deliberate `### Changed
   numerics` changelog entry (the versioning policy). The pins are updated only when a change is
   intended — which is the point.
+
+**Resolved during implementation (first build):** small refinements the code forced, recorded so the
+spec and the code agree.
+- **The store lookup key is `(element, region, resolution, date)`, four fields, not the five the
+  `_store` sketch listed.** A grid's `dataset_type` cannot be known before it is fetched, so it
+  cannot be part of the key you look up "do I already have this date?" with. It stays a field on the
+  `ManifestEntry` (stored verbatim), exactly as the entry sketch already had it — so nothing is lost,
+  the redundancy is just removed.
+- **`extract_points` and `release_info` take an explicit `element`.** A destination can hold several
+  variables, so a point series or a release-date query has to say which one. The illustrative sketch
+  in requirements §7 omitted it; the code requires it.
+- **The half-cell fetch buffer is resolved in the public `fetch`, not in `_subset.bbox_of`.**
+  `bbox_of` is pure and does not know the grid's cell size, so `buffer=None` means "no buffer" there;
+  `fetch` computes half a cell from the resolution and passes it explicitly. Same result, cleaner
+  layering.
+- **The decoder self-checks the contract.** `to_dataarray` raises rather than return an array missing
+  `units` or `prism_day_definition` — the "fail loudly, never ship a non-contract array" rule (§6)
+  applied to our own output.
+- **`fetch` accepts several variables in one call — `element` may be a list.** This honours the
+  "Single vs multiple variables" decision above, consequence (b): a multi-variable fetch is several
+  downloads (PRISM serves one variable per file), each **stored as it succeeds**, so a mid-fetch
+  failure leaves the variables already fetched on disk and raises naming the one that failed — never
+  a silently partial destination. (The first build shipped `element` as a single string and had this
+  only on the *read* side via `to_dataset`, which combines already-stored variables; that left the
+  multi-variable *fetch* the decision calls for unbuilt. This closes that gap.)
+- **A destination is either time-series or normals, never both — reverses the §7 sketch.** The
+  sketch had `Destination.fetch_normals` add a normal into a time-series destination. That mixes two
+  things that don't belong together: a normal is keyed by a 2020 placeholder date, so it would stack
+  onto a run of real dates in `to_dataarray`, and a monthly normal token like `202005` can even
+  collide with a real monthly grid for 2020-05. So the store records a `kind` (`"time_series"` /
+  `"normals"`), a module-level `fetch_normals` creates a normals destination, and each kind refuses
+  the other's fetch. Keeping them in separate directories is cleaner than tagging every entry and
+  widening the store key.
+- **`fetch` takes a contiguous `start`/`end` range as well as `dates`.** Requirements F2 asks for
+  "a contiguous date range *or* an explicit list"; the range form is `start`/`end` (expanded at the
+  timestep the format implies), exactly one of the two forms per call. The list form (contiguous or
+  scattered) is unchanged.
+
+**How a multi-date cube carries per-date provenance — approach confirmed, contract sign-off pending.**
+A single grid keeps the §3 scalar attributes exactly. But when several dates are stacked into one
+`(time, y, x)` cube, `release_date`, `grid_count`, `content_sha256`, and `dataset_type` genuinely
+differ per date, and a scalar attribute cannot hold them. The implemented behaviour **promotes those
+to `time`-indexed coordinates** on a multi-date cube (non-dimension coordinates that ride the `time`
+axis and stay aligned to each date under `.sel`); a single grid is untouched and keeps the scalar
+attrs. This is lossless and idiomatic for xarray — a consumer reads any of them by name regardless of
+display order, e.g. `cube["prism_release_date"]` — and it is the confirmed approach.
+
+The one caveat is that the *location* depends on shape: per-date provenance is an attribute on a
+single grid and a coordinate on a cube. And in a **`Dataset` of several variables**, those per-date
+coordinates are **scoped by variable name** (`tmin_prism_release_date`, `tmax_prism_release_date`),
+because a `Dataset` shares one coordinate namespace and two variables' per-date provenance differ —
+an unscoped coordinate collides on merge. So a consumer reads a variable's per-date release dates as
+`ds["tmin_prism_release_date"]`.
+
+Because §3 is the coupling with `gddkit`, this scheme is now written into the §3 contract (in this
+repo and to be mirrored into `gddkit`'s README) under a **"pending `gddkit` confirmation"** marker, so
+the contract stays in step with the implementation. The marker comes off once `gddkit`'s maintainer
+ratifies the multi-date and multi-variable shapes — flagged for that on the pull request.
+
+**Fixes from the first fresh-eyes review** (all now covered by tests):
+- **`release_info`'s provisional flag uses the per-timestep maximum** (7 monthly, 8 daily), via the
+  existing `_store.is_provisional`, instead of a hardcoded 8.
+- **`provisional_boundary` caps its releaseDate range to PRISM's newest available date.** PRISM
+  refuses a range that runs past the newest grid and names the last valid day in the body (§2); the
+  walk reads that and retries. The cutoff is computed **once per fetch**.
+- **Version metadata is best-effort, but loud.** All three version fields — release date, grid
+  count, and provisional cutoff — behave alike: the grid download succeeds on its own (over FTP, a
+  different host from the metadata web service), so a metadata outage does **not** abort the fetch.
+  Instead the grid is stored, a `ProvenanceWarning` fires once for the fetch, and the missing fields
+  are simply absent from the output — never a silent `None` that would read as real provenance. A
+  re-run does not backfill an already-stored grid, so a deferred manifest-only repair pass is on the
+  post-0.1 list (requirements, "Deferred to a later release"). (This reverses an earlier "fail
+  loudly, abort the fetch" choice, on the reasoning that a working file download should not be killed
+  by a metadata blip, and that all three version fields should share one policy.)
+- **Version status splits along the network boundary: one offline reader, one online check.** The
+  manifest already records each grid's release date and grid count at fetch, so reporting the version
+  status of stored grids needs no network. `Destination.release_info()` reads it straight from the
+  manifest — one `ReleaseInfo` per stored grid (element, date, release date, grid count, and a
+  `provisional` flag derived from the stored count; all `None` when the metadata service was down at
+  fetch). Only comparing against PRISM's *current* state needs the network, and that is the sole job
+  of `Destination.check_updates()`, which pings `releaseDate` once per element and returns the stored
+  grids PRISM has re-released. So "what version do I hold?" is offline and always available (§5's
+  "opening a destination touches no network"), and "is there a newer one?" is the one paid call.
+  Two earlier methods fold away: `stale_grids` is `check_updates` (kept, renamed for the action), and
+  `provisional_grids` becomes the filter `[r for r in nm.release_info() if r.provisional]`, since
+  `provisional` now rides on every offline record. (The grid count is not read from the grid file —
+  the package's `PRISM_DATASET_RELEASE_NUMBER` is an unreliable, sometimes-absent counter, findings
+  §0/§4 — it comes from the metadata service at fetch and is stored, which is why the offline reader
+  can report it.) An earlier build had `release_info` itself hit the network to report live values
+  already sitting in the manifest; this removes that redundancy (F4/§5).
+- **`extract_points` honours the §3 shapes** — `(time,)` for one point, `(time, point)` for several.
+- **A non-404 4xx maps to `PermanentError`**, not `TransientError`.
+- **`fetch_datetime` is per-date, not shared.** It varies per grid (each is retrieved at its own
+  time), so it travels with the per-date provenance, not as a single `Dataset`-level attribute — a
+  small divergence from this section's earlier "shared facts" list.
 
 ---
 

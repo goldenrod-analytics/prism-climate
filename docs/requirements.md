@@ -312,7 +312,7 @@ carries enough to diagnose both:
 | `prism_region` | `"us"` |
 | `prism_resolution` | `"800m"` |
 | `prism_release_date` | from the releaseDate service |
-| `prism_grid_count` | update number 1–8 from the **gridCount service** (not the package's `PRISM_DATASET_RELEASE_NUMBER`, which is a different counter — §2). The library keeps PRISM's own term `grid_count` rather than renaming it to `version`, so a user can follow PRISM's docs; the docstring carries the 1–8 gloss. |
+| `prism_grid_count` | update number 1–8 **from the web service** (not the package's `PRISM_DATASET_RELEASE_NUMBER`, which is a different counter that drifts on old vintages — §2). In practice the library reads it from the `releaseDate` response, which carries the grid count as a field, so a single call gets both the release date and the count; the `gridCount` endpoint returns the identical number (§2). The library keeps PRISM's own term `grid_count` rather than renaming it to `version`, so a user can follow PRISM's docs; the docstring carries the 1–8 gloss. |
 | `prism_provisional_cutoff` | the stable/provisional boundary date used to classify this grid (§2) — the newest data date already stable when it was fetched. Stored so a `provisional` flag stays re-evaluable: without it, a stored flag can't later be told apart from "the cutoff simply hadn't reached this date yet." |
 | `prism_dataset_type` | the `PRISM_DATASET_TYPE` token from `.info.txt`, stored **verbatim** (e.g. `"an91/r2112"`) — a compound identifier, not an `AN`/`LT` flag (§2). Derive AN-vs-LT from its prefix if needed. |
 | `prism_day_definition` | `"24h ending 1200Z on the labeled date"` — verified 2026-08-27 (probes/findings.md §1) |
@@ -322,6 +322,35 @@ carries enough to diagnose both:
 
 `gddkit` passes these through to its own output, so an accumulated-GDD raster stays traceable to the
 exact grids that produced it. That property is the point; protect it.
+
+> **⚠ Pending `gddkit` confirmation** (implemented and in use; to be ratified with `gddkit`'s
+> maintainer, then this marker removed). The two rules below cover the multi-date and multi-variable
+> shapes the original single-grid contract did not spell out.
+
+**Where the provenance attributes live, by shape.** The table above is the **single-grid** form: each
+attribute is a scalar on the `DataArray`. When an output spans several dates or several variables, the
+attributes that vary per date can no longer be scalars, so they move onto the coordinates while the
+invariant attributes stay put:
+
+- **A single grid** (`time` length 1) → every attribute is a **scalar attribute**, exactly as the
+  table lists.
+- **One variable, several dates** (a `(time, y, x)` cube) → the attributes that vary per date —
+  `prism_release_date`, `prism_grid_count`, `prism_provisional_cutoff`, `prism_dataset_type`,
+  `content_sha256`, `fetch_datetime` — become **coordinates indexed along `time`** (one value per
+  date), read as `cube["prism_release_date"]` and kept aligned under `.sel(time=…)`. The invariant
+  attributes — `units`, `prism_element`, `prism_region`, `prism_resolution`, `prism_day_definition`,
+  `prism_climate_version` — stay scalar attributes.
+- **Several variables** (a `Dataset`) → the same per-date coordinates, **prefixed with the variable
+  name** (`tmin_prism_release_date`, `tmax_prism_grid_count`, …), because a `Dataset` shares one
+  coordinate namespace and two variables' per-date values differ. Per-variable facts (`units`,
+  `prism_element`) live on each member; the shared ones (region, resolution, day definition, package
+  version) live on the `Dataset`.
+
+**A version attribute may be absent — never a silent `None`.** The grid file and the version metadata
+come from different PRISM services. If the metadata service is unreachable at fetch time, the grid is
+still delivered, but `prism_release_date` / `prism_grid_count` / `prism_provisional_cutoff` are
+**omitted** (the library warns loudly, once) rather than set to a placeholder. So `gddkit` must treat
+those three as *may be absent* and never read a missing one as a value.
 
 **The normals case (F8).** A 30-year normal is not a dated model run, so the two attrs that track
 PRISM's re-modeling do not apply. For normals, replace `prism_release_date` and `prism_grid_count`
@@ -548,15 +577,16 @@ import prism_climate as pc
 
 # F1/F2 — a fetch defines a destination: an area (geometry) + dates, written to a directory.
 # Grids come over FTP; the destination's extent is the geometry's bounding box (+ buffer), fixed here.
-grids = pc.fetch("~/prism/nm", element="tmin",
+grids = pc.fetch("~/prism/nm", element=["tmin", "tmax"],   # one variable or a list; each a download
                  dates=["2025-05-01", "2025-05-08", "2025-05-15"],   # a list, or start=/end=
                  geometry=nm_counties, res="800m", region="us")
 
 # Re-open an existing destination later — no session state; the manifest is the source of truth.
 grids = pc.open("~/prism/nm")
-grids.geometry                             # the area this destination covers
-grids.fetch(dates=["2025-05-22"])          # extend — geometry inherited, never re-passed
-grids.fetch(dates=stale, replace=True)     # version bump: re-fetch grids PRISM has re-released
+grids.geometry                                      # the area this destination covers
+grids.fetch(element="tmin", dates=["2025-05-22"])   # extend — geometry inherited, never re-passed
+stale = grids.check_updates(element="tmin")                       # one ping: keys PRISM re-released
+grids.fetch(element="tmin", dates=[k[3] for k in stale], replace=True)   # version bump
 
 # F3/F5 — load to the contract; masking is a load-time choice, not baked in at fetch
 da = grids.to_dataarray("tmin")                                # stored extent, no mask
@@ -565,10 +595,11 @@ da = grids.to_dataarray("tmin", geometry=lake, mask="inside")  # mask a hole out
 ds = grids.to_dataset(["tmin", "tmax"])                        # several variables → Dataset
 
 # F5 — point extraction: one or more points → (time, point), nearest cell, CRS handled
-series = grids.extract_points(points=[abq, las], ids=["ABQ", "LAS"], crs="EPSG:4326")
+series = grids.extract_points([abq, las], element="tmin", ids=["ABQ", "LAS"], crs="EPSG:4326")
 
-# F4 — version awareness, HTTP metadata only, no grid download
-info     = grids.release_info(start="2025-04-01", end="2025-05-01")   # per-date release_date, grid_count
+# F4 — version awareness
+info     = grids.release_info(element="tmin")     # stored release_date / grid_count / provisional — offline
+updates  = grids.check_updates(element="tmin")    # one ping: which stored grids PRISM has re-released
 boundary = pc.provisional_boundary(element="tmin", res="800m")       # today's stable/provisional cutoff
 
 # F8 — 30-year normals (1991–2020), same contract, from the FTP/HTTPS mirror
@@ -685,6 +716,7 @@ Each records *why* and *what it waits on*, so a deferral is never a bare mention
 | Internal chunking / overviews | faster local clips if PRISM's COGs aren't internally tiled | a probe of the COG layout |
 | Direct shapefile (`.shp`) reading | shapely, GeoJSON paths, and geopandas duck-typing already cover geometry input | `pyogrio` as an optional extra, only if asked |
 | Async / concurrent fetching | sync matches the serial, paced fetch discipline; parallelism is deliberately discouraged | a real concurrency need — *not* resume, which is already in 0.1 (F2, §6) |
+| Repair version metadata for already-stored grids | when the release-date/grid-count service is unavailable at fetch time, 0.1 stores the grid, warns loudly, and leaves the version fields (release date, grid count, provisional cutoff) absent. A re-run skips a grid that is already on disk, so it never backfills that metadata — unlike a *missing* grid, which resumable fetch does re-fetch (F2). Filling it in today means `fetch(replace=True)`, which needlessly re-downloads the grid | a manifest-only repair pass that re-queries the metadata service for stored grids whose version fields are absent and updates the manifest with no re-download — most of the query work already exists in `check_updates` |
 
 Not on this list on purpose: **resumable fetches** are already in 0.1 (F2, §6 — a re-run skips what's
 already stored and continues from the first missing date); the **FTP transport** is resolved (see
