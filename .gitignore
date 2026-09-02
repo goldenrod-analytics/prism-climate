@@ -21,6 +21,11 @@ venv/
 data/
 scratch/
 
+# Handoff and design-context documents. Present locally, never committed: they carry raw
+# research notes and client context, and CLAUDE.md points readers at them by path.
+# Ignored rather than merely untracked, so a `git add -A` cannot sweep them in.
+docs/context/
+
 # Local client-name list for the commit guard — must never be committed (that's the point)
 scripts/forbidden-terms.local
 
