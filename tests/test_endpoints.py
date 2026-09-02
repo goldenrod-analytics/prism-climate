@@ -13,6 +13,7 @@ import pytest
 from prism_climate import _endpoints as ep
 from prism_climate._errors import (
     DateOutOfRange,
+    UnknownDataset,
     UnknownElement,
     UnknownRegion,
     UnknownResolution,
@@ -230,3 +231,40 @@ def test_expand_range_start_after_end_raises() -> None:
 def test_expand_range_validates_ends() -> None:
     with pytest.raises(DateOutOfRange):
         ep.expand_range("1980-12-30", "1981-01-02")  # start before the daily floor
+
+
+# --- the dataset segment ----------------------------------------------------------------------
+
+
+def test_the_default_dataset_builds_the_an_path() -> None:
+    """`an` is the modeled all-networks dataset, and what this library wants (§2)."""
+    path = ep.ftp_grid_path("tmin", "20250501", res="800m", region="us")
+
+    assert "/time_series/us/an/800m/" in path
+
+
+def test_the_long_term_dataset_is_accepted() -> None:
+    """PRISM's vocabulary is `an`/`lt` (§2). `lt` is not what we want by default, but it is a
+    real segment and asking for it is not a mistake."""
+    path = ep.ftp_grid_path("tmin", "20250501", res="800m", region="us", dataset="lt")
+
+    assert "/time_series/us/lt/800m/" in path
+
+
+def test_an_unknown_dataset_is_refused_before_any_request() -> None:
+    """The only path parameter that was not validated. Element, region, resolution and date each
+    raise their own typed error before a request is built; `dataset` went straight into the URL,
+    so a typo became a 404 from PRISM — indistinguishable from a fault in the file tree, and
+    repeated once per date across a whole range.
+    """
+    with pytest.raises(UnknownDataset, match="anx"):
+        ep.ftp_grid_path("tmin", "20250501", res="800m", region="us", dataset="anx")
+
+
+def test_the_dataset_error_names_what_is_valid() -> None:
+    try:
+        ep.mirror_grid_url("tmin", "20250501", dataset="AN")
+    except UnknownDataset as exc:
+        assert "an" in str(exc) and "lt" in str(exc)
+    else:
+        raise AssertionError("an uppercase dataset should be refused; PRISM's segment is lowercase")

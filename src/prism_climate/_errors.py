@@ -140,6 +140,18 @@ class UnknownElement(PermanentError):
     """An element PRISM does not serve (or, for solar, not as this product in this release)."""
 
 
+class UnknownDataset(PermanentError):
+    """A dataset segment PRISM does not serve.
+
+    PRISM's tree carries an ``an``/``lt`` segment before the resolution (§2): ``an`` is the modeled
+    all-networks dataset, ``lt`` the long-term 800m monthly one. This library wants ``an``.
+
+    Validated up front, like every other path parameter. It was the one that was not: a typo went
+    straight into the URL and came back as a ``404``, which is indistinguishable from a fault in
+    PRISM's file tree — and on a range, once per date.
+    """
+
+
 class UnknownRegion(PermanentError):
     """A region PRISM does not serve, or one it serves that this library does not yet implement."""
 
