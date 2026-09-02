@@ -261,3 +261,18 @@ def test_a_failed_boundary_walk_is_not_reported_as_a_missing_grid(tmp_path) -> N
         dest = _fetch(tmp_path, NoBoundary())
 
     assert len(dest.release_info()) == 5  # nothing was treated as missing
+
+
+def test_the_message_does_not_claim_prism_lacks_the_grid(tmp_path) -> None:
+    """The message used to open "PRISM has no grid for N of the M requested",
+    which asserts a thing that does not happen: the record has no gaps
+    (findings.md §7). A wrong cause stated as fact is what sent a consumer to
+    plan an imputation path for a condition that does not arise.
+    """
+    with pytest.raises(IncompleteFetch) as caught:
+        _fetch(tmp_path, GapAt("20250503"))
+
+    message = str(caught.value)
+    assert "would not serve" in message
+    assert "no grid" not in message
+    assert "no gaps" in message  # says the opposite, explicitly
