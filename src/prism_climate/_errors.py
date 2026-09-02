@@ -52,17 +52,29 @@ class DateOutOfRange(PermanentError):
 class GridUnavailable(PermanentError):
     """The server answered that the file is not there — an FTP ``550`` or an HTTP ``404``.
 
-    A future date, a gap in PRISM's record, or a file absent from the tree. The library raises
-    this rather than returning an empty grid; gap tolerance and imputation are the caller's job.
+    In practice, one of three things — none of which is "PRISM never published this day":
 
-    **Not** a transfer that failed. Both transports retry with backoff and raise
+    1. A date PRISM has not published yet: today, or a future date. Recurring, but "not yet"
+       rather than "never" — the same request succeeds tomorrow.
+    2. A request built wrong — an element, region, resolution or dataset combination PRISM does
+       not serve.
+    3. A fault in the file tree or the mirror, including an FTP failure that fell back to a
+       lagging HTTPS mirror.
+
+    **There are no gaps in PRISM's record.** ``probe_record_completeness.py`` enumerated every
+    date of six years for ``tmax`` and of 1981 for all seven elements: every one is served
+    (findings.md §7). The docstring used to say "a gap in PRISM's record", which is not a
+    condition that occurs.
+
+    **Nor is this a transfer that failed.** Both transports retry with backoff and raise
     :class:`TransientError` when the attempts run out (``_fetch.py``), so exhausted retries never
-    arrive here. This docstring used to say "or none after retries", which described behaviour the
-    code has never had and led a consumer to plan around an ambiguity that does not exist.
+    arrive here. The docstring used to say "or none after retries", which described behaviour the
+    code has never had, and led a consumer to plan around an ambiguity that does not exist.
 
-    The narrower question it does raise — a ``404`` is evidence the *file server* lacks the grid,
-    which is usually but not always evidence that *PRISM* lacks it — is open and recorded in
-    requirements §9.
+    Between them those two corrections leave the name looking wrong: cases 1 and 3 are closer to
+    *transient* than to permanent. Whether this error should be renamed, reclassified or split is
+    open — see ``docs/todo.md``. The library raises rather than returning an empty grid either
+    way; gap tolerance and imputation remain the caller's job.
     """
 
 

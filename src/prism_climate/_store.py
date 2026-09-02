@@ -2,7 +2,7 @@
 
 A user-managed directory of cropped grids plus one ``manifest.json`` — not a mandatory cache. Over
 FTP a miss costs latency, not the ability to fetch a grid today, so the store is an ordinary
-convenience: no eviction, no size limits, no index (those are deferred, requirements §9). But which
+convenience: no eviction, no size limits, no index (those are deferred, docs/todo.md). But which
 grid *vintage* it serves still changes a user's numbers, so staleness is decided from the release
 date, never by re-downloading, and reading from the store touches no network.
 

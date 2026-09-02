@@ -698,3 +698,55 @@ section, which describes writing members out unpacked. `CLAUDE.md` — the rule 
 the ancillary files, which this finding supports rather than weakens, and which needs a line
 saying the station list is per-date evidence. Those edits belong to the change that acts on this,
 not to the probe.
+
+---
+
+## 7. Does PRISM's daily record have gaps? — the premise under `GridUnavailable`
+
+**Question.** `docs/requirements.md` gave the error case for a fetch as "a future date, **or a
+gap in PRISM's record**". That was written at the start of the project and never checked, and a
+lot rests on it: the `GridUnavailable` error, the decision to collect gaps across a range rather
+than abort (`design.md`), and a downstream consumer's plan to impute missing days.
+
+It is cheap to settle. PRISM serves one `.zip` per date in a per-year directory, so enumerating a
+year's listing and differencing it against the calendar answers it outright — no sampling.
+
+**Probe.** `probe_record_completeness.py`, 2026-09-02. Directory listings only; no grid
+downloaded over either transport, so it spends nothing and can be re-run freely.
+
+**Finding: there are no gaps.**
+
+| check | result |
+| --- | --- |
+| `tmax` 800m, 1981 / 1990 / 2005 / 2015 / 2025 | 365 of 365 each |
+| `tmax` 800m, 2024 (leap) | 366 of 366 |
+| `tmin`, `tmax`, `tmean`, `tdmean`, `ppt`, `vpdmin`, `vpdmax` — 1981 | 365 of 365 each |
+| `tmax` 800m, 1980 (before the record) | no directory — HTTP 404 |
+
+Every date of every year checked is served, for every element, from the first year of record
+onward. Spot-checks elsewhere agree: `tmin`/`ppt` 2005 and `tmax` at 4km 2005 are all complete,
+and 2026 lists 244 files on 2026-09-02 — day 245 of the year, so complete through yesterday,
+which is the ~1-day publication lag §4 already recorded.
+
+**What this falsifies.** "A gap in PRISM's record" is not a condition that occurs. For a date
+that is in range and already published, PRISM has the grid. So a `550`/`404` from the file tree
+means one of three other things:
+
+1. **The date is not published yet** — today, or a future date. Real, and recurring daily, but
+   "not yet" rather than "never": the same request succeeds tomorrow.
+2. **The request was built wrong** — an element, region, resolution or dataset combination PRISM
+   does not serve. Permanent, but it is a bug in the caller or in us, not a property of the data.
+3. **The file tree or the mirror is at fault** — including the case where FTP fails transiently,
+   `_LiveFetcher.grid` falls back to the HTTPS mirror, and the mirror is incomplete or lagging.
+   Not observed, but it is the only remaining way a grid PRISM has reads as absent.
+
+None of those is "PRISM never published this day". Note that (1) and (3) are both closer to
+*transient* than to permanent, which is the opposite of how `GridUnavailable` is classified.
+
+**Before the record** is a separate, already-handled thing: 1980 has no directory at all, and
+`DateOutOfRange` covers daily before 1981 and monthly/annual before 1895.
+
+**Feeds back into.** `requirements.md`'s error-behaviour clause (corrected in the same change as
+this finding), `GridUnavailable`'s docstring, and an open design question in `todo.md` about what
+the error should be called and whether it should be permanent. The behaviour is unchanged for
+now — this finding removes a false premise; it does not decide the redesign.
