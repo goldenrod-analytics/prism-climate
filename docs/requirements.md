@@ -370,7 +370,27 @@ normals, which carry *no* `normals` segment at all). Store it verbatim as in the
 tmin/tmax it's given. So PRISM's 12Z day definition — now established (the verified-facts section, §2)
 — is *this library's* to carry and stamp, not `gddkit`'s.
 
+**The core, and what merely travels.** *(2026-09-02.)* Two of the attributes above are the
+core a consumer must *read* in order to interpret the numbers at all: `units`, because a
+degree-day sum computed on °F is a different number, and `prism_day_definition`, because a sum
+accumulated under a 12Z-ending day and one accumulated under local midnight are different
+numbers with nothing in the array to distinguish them. The time axis is the third, and is
+structural rather than an attribute. `to_dataarray` raises rather than ship an array without
+them, and `_normalize.CONTRACT_CORE` is the single list.
+
+Everything else is **source-specific provenance**: it travels with the data and a consumer
+carries it into its own output, but never interprets it. The split matters because `gddkit` is
+intended eventually to take temperature from more than one source — a cube from elsewhere
+would carry different provenance and the same core — and because it answers what a consumer
+does when a `prism_*` field is absent: nothing. Absence of pass-through provenance can never
+make an array unusable, so a metadata outage at fetch time cannot block an analysis later.
+
+The names are **not** changing in this pass; the split is which fields are which.
+`prism_day_definition` is in the core by function while carrying a `prism_` prefix by name —
+historical, not a signal that it is pass-through.
+
 ---
+
 
 ## 4. Functional requirements
 

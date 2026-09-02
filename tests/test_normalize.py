@@ -12,8 +12,14 @@ from datetime import UTC, datetime
 import numpy as np
 import pytest
 
-from prism_climate._errors import UnknownElement
-from prism_climate._normalize import stack_time, to_dataarray, to_dataset
+from prism_climate._errors import PrismClimateError, UnknownElement
+from prism_climate._normalize import (
+    CONTRACT_CORE,
+    _require_contract,
+    stack_time,
+    to_dataarray,
+    to_dataset,
+)
 from prism_climate._package import parse_package
 from prism_climate.testing import NODATA, build_grid_zip, build_normals_zip
 
@@ -308,3 +314,44 @@ def test_two_variables_one_date_each_merge_without_collision() -> None:
     assert set(ds.data_vars) == {"tmin", "tmax"}
     assert list(ds["tmin_prism_release_date"].values) == ["2025-05-03"]
     assert list(ds["tmax_prism_release_date"].values) == ["2025-05-04"]
+
+
+def test_the_contract_core_is_always_present_or_the_decoder_raises() -> None:
+    """The core is what a consumer must read to interpret the numbers at all:
+    units, because a sum computed on the wrong scale is a different number, and
+    the day definition, because a sum accumulated under a 12Z-ending day and one
+    accumulated under local midnight are different numbers with nothing in the
+    array to tell them apart.
+
+    Pinned against `CONTRACT_CORE` rather than a literal pair, so the list of
+    core fields lives in one place.
+    """
+    da = _decode()
+
+    for name in CONTRACT_CORE:
+        assert da.attrs.get(name), name
+
+    for name in CONTRACT_CORE:
+        stripped = da.copy()
+        stripped.attrs = {k: v for k, v in da.attrs.items() if k != name}
+        with pytest.raises(PrismClimateError, match=name):
+            _require_contract(stripped)
+
+
+def test_an_array_without_prism_provenance_is_still_contract_valid() -> None:
+    """The split made concrete. Source-specific provenance travels with the data
+    and is never interpreted, so its absence cannot make an array unusable —
+    which is why a metadata outage at fetch time does not block an analysis
+    later, and why a consumer that never reads those fields is unaffected by
+    them being missing.
+    """
+    da = _decode(release_date=None, grid_count=None, provisional_cutoff=None)
+
+    assert "prism_release_date" not in da.attrs
+    assert "prism_grid_count" not in da.attrs
+    assert "prism_provisional_cutoff" not in da.attrs
+
+    _require_contract(da)  # must not raise
+    cube = stack_time([da])
+    assert cube.attrs["units"] == "degC"
+    assert cube.attrs["prism_day_definition"]

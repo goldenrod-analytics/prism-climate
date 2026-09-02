@@ -745,6 +745,16 @@ one shape now, not one per grid count.
   taking a `date` is that a wrong date fails at type-check time, which needs the checker to see
   the signature. The marker also puts `testing.py` under `mypy --strict`, which immediately
   found an unannotated `rasterio` return.
+- **The contract is a generic core plus provenance that travels.** *(2026-09-02.)* Two
+  attributes are the core a consumer must *read* to interpret the numbers — `units` and
+  `prism_day_definition` — plus the time axis, which is structural. `_normalize.CONTRACT_CORE`
+  is the single list, and `to_dataarray` raises rather than ship an array without them.
+  Everything else is source-specific provenance: carried into a consumer's output, never
+  interpreted by it. The split matters because `gddkit` is intended eventually to take
+  temperature from more than one source, and because it settles what a consumer does when a
+  `prism_*` field is absent — nothing, so a metadata outage at fetch cannot block an analysis
+  later. Names are unchanged; `prism_day_definition` is in the core by function while carrying
+  a `prism_` prefix by name, which is historical rather than a signal.
 - **Version status splits along the network boundary: one offline reader, one online check.** The
   manifest already records each grid's release date and grid count at fetch, so reporting the version
   status of stored grids needs no network. `Destination.release_info()` reads it straight from the
