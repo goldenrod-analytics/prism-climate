@@ -773,7 +773,7 @@ comes from git tags, not a hardcoded string); release tag format **`v0.1.0`** (l
 workflow **`publish.yml`**; PyPI environment **`pypi`**.
 
 ```
-prism-climate/                     # repo: goldenrod-analytics/prism-climate  (public)
+prism-climate/                     # repo: goldenrod-analytics/prism-climate  (private until after the engagement)
 ├── pyproject.toml                 # hatchling + hatch-vcs; dynamic version; Apache-2.0 (SPDX); requires-python >=3.11
 ├── README.md                      # §3 contract verbatim; unofficial disclaimer; PRISM citation + terms; support posture
 ├── LICENSE                        # Apache-2.0 full text, first commit
