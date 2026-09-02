@@ -816,6 +816,24 @@ one shape now, not one per grid count.
   What is left on `GridUnavailable` itself is the two transport raises. That is a breaking change
   for anyone catching it around `provisional_boundary` or a read, which 0.x permits and the
   changelog records.
+- **An absence is retried, and confirmed against the other copy, before it is believed.**
+  *(2026-09-02. This reverses two earlier choices — say so and say why.)*
+
+  A `550`/`404` used to be terminal on the first answer, and an FTP `550` deliberately did not
+  fall through to the mirror: "a missing grid is a fact, and falling through would mask it".
+  Both rested on the same premise — that the server saying no means PRISM has no such grid.
+  It does not. The record has no gaps (findings §7), every request parameter is validated before
+  a request goes out, and unpublished dates are capped off. What is left is a race: the metadata
+  service and the file tree briefly disagreeing, a mirror copy lagging, a file out mid-reprocess.
+  Those clear in seconds, and none of them were being given a second chance.
+
+  So both transports now retry an absence with the same backoff they use for a timeout, and an
+  FTP absence falls through to the mirror — two copies of one tree can disagree while either is
+  mid-update, so an absence is not established until both have been asked. Nothing is masked:
+  the failure still surfaces as `GridUnavailable`, it just takes more to establish it.
+
+  The cost is time on a file that genuinely is not served: both transports, retried. Bounded by
+  the consecutive-absence guard, which stops a fetch after five in a row.
 - **Version status splits along the network boundary: one offline reader, one online check.** The
   manifest already records each grid's release date and grid count at fetch, so reporting the version
   status of stored grids needs no network. `Destination.release_info()` reads it straight from the

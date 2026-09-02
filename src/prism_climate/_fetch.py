@@ -59,7 +59,8 @@ class FtpTransport:
 
     FTP has no bulk/directory download, so a range is a loop of ``retr`` calls over this one
     connection (requirements §2, F2). Each ``retr`` opens a fresh passive data connection for one
-    file. Transient failures back off and retry; a ``550`` (no such file) is terminal.
+    file. Failures back off and retry — including a ``550``, which says the file is not there
+    *right now* rather than that PRISM lacks it, and which clears if the tree was mid-update.
     """
 
     def __init__(
@@ -112,9 +113,18 @@ class FtpTransport:
                 self._ftp.retrbinary(f"RETR {server_path}", buffer.write)
                 return Fetched(content=buffer.getvalue(), filename=filename, source="ftp")
             except ftplib.error_perm as exc:
-                if str(exc).startswith("550"):
-                    raise GridUnavailable(f"no file at {server_path} (FTP 550)") from exc
-                raise
+                if not str(exc).startswith("550"):
+                    raise
+                # "Not there" is retried like any other failure. It is no longer a claim about
+                # PRISM's record, which has no gaps (findings §7) — usually it means the metadata
+                # service and the file tree briefly disagree, or a file is out mid-reprocess. Those
+                # clear in seconds. Only after the attempts run out is the absence believed.
+                attempt += 1
+                if attempt >= self._retries:
+                    raise GridUnavailable(
+                        f"no file at {server_path} (FTP 550) after {attempt} attempts"
+                    ) from exc
+                self._sleep(_backoff(attempt))
             except (OSError, ftplib.error_temp, EOFError) as exc:
                 attempt += 1
                 if attempt >= self._retries:
@@ -145,8 +155,9 @@ def fetch_mirror(
 ) -> Fetched:
     """Fetch one file over the HTTPS mirror (the fallback). Same tree, same bytes, no per-file cap.
 
-    A ``404`` is a missing grid (``GridUnavailable``); a ``5xx`` or a timeout is transient and
-    retried with exponential backoff.
+    Everything is retried with exponential backoff — a ``5xx`` or a timeout as transient, and a
+    ``404`` too, since it describes this server at this moment rather than PRISM's record. Only
+    once the attempts run out does a ``404`` become ``GridUnavailable``.
     """
     filename = urlsplit(url).path.rsplit("/", 1)[-1]
     resp = _http_get(
@@ -231,7 +242,13 @@ def _http_get(
             continue
         status = resp.status_code
         if status == 404:
-            raise GridUnavailable(f"no file at {url} (HTTP 404)")
+            # Retried for the same reason a 550 is: a 404 is a statement about this server at this
+            # moment, not about PRISM's record. The mirror in particular can lag the FTP tree.
+            attempt += 1
+            if attempt >= retries:
+                raise GridUnavailable(f"no file at {url} (HTTP 404) after {attempt} attempts")
+            sleep(_backoff(attempt))
+            continue
         if status >= 500:
             attempt += 1
             if attempt >= retries:

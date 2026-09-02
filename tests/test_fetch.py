@@ -209,3 +209,131 @@ def test_parse_release_records_json_positional_array() -> None:
     assert len(records) == 2
     assert records[0].data_date == "2025-05-01"
     assert records[0].grid_count == 8
+
+
+# --- an absent file is retried before it is believed -------------------------------------------
+#
+# "The server said the file is not there" used to be terminal on the first answer. It is not a
+# claim about PRISM's record any more — that has no gaps (findings §7) — so what it usually means
+# is a race: the metadata service and the file tree briefly disagreeing, a lagging mirror copy, or
+# a file withdrawn mid-reprocess. All of those clear in seconds, and none of them were being
+# given a second chance.
+
+
+def test_an_ftp_550_is_retried_before_giving_up() -> None:
+    class AlwaysAbsent:
+        def __init__(self) -> None:
+            self.attempts = 0
+
+        def login(self, **kwargs: object) -> None: ...
+        def set_pasv(self, on: bool) -> None: ...
+        def quit(self) -> None: ...
+
+        def retrbinary(self, cmd: str, callback) -> None:
+            self.attempts += 1
+            raise ftplib.error_perm("550 No such file")
+
+    ftp = AlwaysAbsent()
+    slept: list[float] = []
+    with FtpTransport(
+        connection_factory=lambda: ftp, min_interval=0, sleep=slept.append, retries=3
+    ) as transport:
+        with pytest.raises(GridUnavailable):
+            transport.retr("/time_series/us/an/800m/tmin/daily/2025/x.zip")
+
+    assert ftp.attempts == 3, f"gave up after {ftp.attempts} attempt(s)"
+    assert slept, "retried without backing off"
+
+
+def test_an_ftp_550_that_clears_succeeds() -> None:
+    """The case the retry exists for: the file appears on the second ask."""
+
+    class AbsentOnce:
+        def __init__(self) -> None:
+            self.attempts = 0
+
+        def login(self, **kwargs: object) -> None: ...
+        def set_pasv(self, on: bool) -> None: ...
+        def quit(self) -> None: ...
+
+        def retrbinary(self, cmd: str, callback) -> None:
+            self.attempts += 1
+            if self.attempts == 1:
+                raise ftplib.error_perm("550 No such file")
+            callback(b"grid-bytes")
+
+    ftp = AbsentOnce()
+    with FtpTransport(
+        connection_factory=lambda: ftp, min_interval=0, sleep=lambda _s: None
+    ) as transport:
+        got = transport.retr("/time_series/us/an/800m/tmin/daily/2025/x.zip")
+
+    assert got.content == b"grid-bytes"
+
+
+def test_a_404_is_retried_before_giving_up() -> None:
+    calls: list[str] = []
+
+    class Absent:
+        def get(self, url: str, **kwargs: object):
+            calls.append(url)
+            return FakeResponse(404)
+
+    slept: list[float] = []
+    with pytest.raises(GridUnavailable):
+        fetch_mirror("https://x/y.zip", session=Absent(), retries=3, sleep=slept.append)
+
+    assert len(calls) == 3
+    assert slept
+
+
+def test_a_404_that_clears_succeeds() -> None:
+    class AbsentOnce:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def get(self, url: str, **kwargs: object):
+            self.calls += 1
+            return (
+                FakeResponse(404) if self.calls == 1 else FakeResponse(200, content=b"grid-bytes")
+            )
+
+    got = fetch_mirror("https://x/y.zip", session=AbsentOnce(), sleep=lambda _s: None)
+
+    assert got.content == b"grid-bytes"
+
+
+def test_an_absence_is_not_believed_until_both_copies_are_asked() -> None:
+    """FTP and the HTTPS mirror are two copies of one tree, and they can disagree
+    while either is mid-update. A `550` used to end the attempt outright, so the
+    second copy was never consulted — which is exactly the case a lagging mirror
+    was worried about, pointed the other way."""
+    import prism_climate as pc
+
+    class AbsentOnFtp:
+        def login(self, **kwargs: object) -> None: ...
+        def set_pasv(self, on: bool) -> None: ...
+        def quit(self) -> None: ...
+
+        def retrbinary(self, cmd: str, callback) -> None:
+            raise ftplib.error_perm("550 No such file")
+
+    class MirrorHasIt:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def get(self, url: str, **kwargs: object):
+            self.calls += 1
+            return FakeResponse(200, content=b"grid-bytes")
+
+    session = MirrorHasIt()
+    fetcher = pc._LiveFetcher(
+        ftp_factory=lambda: AbsentOnFtp(),
+        session=session,
+        min_interval=0,
+        sleep=lambda _s: None,
+    )
+    got = fetcher.grid(ftp_url="/x/y.zip", mirror_url="https://x/y.zip")
+
+    assert got.content == b"grid-bytes"
+    assert session.calls == 1
