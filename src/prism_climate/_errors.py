@@ -63,56 +63,63 @@ class DateOutOfRange(PermanentError):
 
 
 class GridUnavailable(PermanentError):
-    """The server answered that the file is not there — an FTP ``550`` or an HTTP ``404``.
+    """PRISM's file tree would not serve a grid we had reason to expect — a ``550`` or a ``404``.
 
-    In practice, one of three things — none of which is "PRISM never published this day":
+    Two things can produce this, and they are worth telling apart when you see one:
 
-    1. A date PRISM has not published yet: today, or a future date. Recurring, but "not yet"
-       rather than "never" — the same request succeeds tomorrow.
-    2. A request built wrong — an element, region, resolution or dataset combination PRISM does
-       not serve.
-    3. A fault in the file tree or the mirror, including an FTP failure that fell back to a
-       lagging HTTPS mirror.
+    1. **A request built wrong** — an element, region, resolution or dataset combination PRISM
+       does not serve. Permanent in the strict sense: the same request will fail forever.
+    2. **A fault in the file tree or the mirror**, including an FTP failure that fell back to an
+       HTTPS mirror that is lagging or incomplete. May well clear on its own.
 
-    **There are no gaps in PRISM's record.** ``probe_record_completeness.py`` enumerated every
-    date of six years for ``tmax`` and of 1981 for all seven elements: every one is served
-    (findings.md §7). The docstring used to say "a gap in PRISM's record", which is not a
-    condition that occurs.
+    That is the whole list, and both are anomalies. Two conditions that used to end up here no
+    longer do:
 
-    **Nor is this a transfer that failed.** Both transports retry with backoff and raise
-    :class:`TransientError` when the attempts run out (``_fetch.py``), so exhausted retries never
-    arrive here. The docstring used to say "or none after retries", which described behaviour the
-    code has never had, and led a consumer to plan around an ambiguity that does not exist.
+    - **A date PRISM has not published yet.** Those are capped off before a fetch attempts them,
+      warned about with :class:`NotYetPublishedWarning`, and never raised — a date that is not out
+      yet is early, not missing.
+    - **A transfer that failed.** Both transports retry with backoff and raise
+      :class:`TransientError` when the attempts run out (``_fetch.py``), so exhausted retries
+      never arrive here.
 
-    Between them those two corrections leave the name looking wrong: cases 1 and 3 are closer to
-    *transient* than to permanent. Whether this error should be renamed, reclassified or split is
-    open — see ``docs/todo.md``. The library raises rather than returning an empty grid either
-    way; gap tolerance and imputation remain the caller's job.
+    And one condition never existed: **PRISM's record has no gaps.**
+    ``probe_record_completeness.py`` enumerated every day of the daily record from 1981 for
+    ``tmax``, and every day of five spread years for all seven elements — 29,218 element-days,
+    every one served (findings.md §7). This class used to be documented as "no grid for the
+    requested date", which described a condition that does not occur, and both this library and a
+    downstream consumer built on that assumption before anyone checked it.
+
+    **Why it stays a ``PermanentError``.** Case 2 may clear, so "permanent" is not strictly true
+    of it — but the two cases are indistinguishable at the point of failure, and classifying them
+    as transient would have the transport retry a request that is simply wrong. Nothing retries
+    this for you, deliberately. If you have reason to believe the grid should exist, a later
+    re-run is the right response, and a fetch resumes where it left off.
     """
 
 
 class IncompleteFetch(GridUnavailable):
-    """A fetch finished, but PRISM had no grid for one or more of the dates asked for.
+    """A fetch ran to the end, but the file tree would not serve some of the dates asked for.
 
-    Every date was attempted and everything PRISM does have is on disk, so there is nothing left
-    to retry — ``stored`` names what landed on this call and ``missing`` names the gaps, both as
-    ``(element, region, resolution, date)`` keys. A gap is per element: a date PRISM has for
-    ``tmin`` and not for ``tmax`` is one missing key, not a missing date.
+    Every date was attempted and everything that could be fetched is on disk, so there is nothing
+    left to retry: ``stored`` names what landed on this call and ``missing`` names what the tree
+    would not serve, both as ``(element, region, resolution, date)`` keys. Missing is per element
+    — a date served for ``tmin`` and not for ``tmax`` is one missing key, not a missing date.
 
-    This is raised rather than returned because gap tolerance is the caller's job. What a hole
-    means depends on what the numbers are for — imputation for one caller, stopping for another —
+    Raised rather than returned because deciding what an absent date means is the caller's job,
     and a destination with holes in it should only be reachable through code that visibly caught
     something.
 
-    Raised for **every** fetch that ends with a gap, single-date included, so a caller never has
-    to know how many dates it asked for before it can read the failure. On a single date,
-    ``missing`` simply has one element.
+    Raised for **every** fetch that ends with one, single-date included, so a caller never has to
+    know how many dates it asked for before it can read the failure. On a single date, ``missing``
+    simply has one element.
 
-    A *transient* failure is not a gap and still aborts on the spot, unreported here: an outage is
-    not evidence that PRISM lacks a grid.
+    **What this does not mean.** Not that PRISM lacks those grids — its record has no gaps
+    (findings.md §7) — and not that the dates are unpublished, which are capped off before a fetch
+    attempts them. Each absence is one of the two anomalies in :class:`GridUnavailable`. A
+    transient failure is neither, and still aborts on the spot rather than being collected here.
 
     Subclasses :class:`GridUnavailable` rather than :class:`PermanentError` directly: this *is* a
-    requested grid being unavailable, only plural, so a caller that already writes
+    requested grid not being served, only plural, so a caller that already writes
     ``except GridUnavailable`` keeps working. Catching it precisely still works, and is what a
     caller wants when it means to read ``missing``.
     """

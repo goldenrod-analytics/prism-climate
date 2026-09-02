@@ -761,10 +761,10 @@ class Destination:
                 fetched_count += 1
                 stored_now.append(key)
 
-        # "everything is already here", not "nothing was downloaded". Those came apart once a gap
-        # stopped ending the range: re-running a range whose gap is still a gap downloads nothing
-        # while one grid is genuinely absent, and the old trigger would have said every requested
-        # grid was present in the same breath as the exception said one was not.
+        # "everything is already here", not "nothing was downloaded". Those came apart once an
+        # unserved date stopped ending the range: re-running a range whose absence persists
+        # downloads nothing while one grid is still not stored, and the old trigger would have said
+        # every requested grid was present in the same breath as the exception said one was not.
         if requested and not missing and fetched_count == 0 and not replace:
             warnings.warn(
                 f"all {requested} requested grids are already present; nothing was fetched. "
@@ -778,14 +778,16 @@ class Destination:
                 "fetch. PRISM runs about a day behind; re-run once they are out."
             )
         if missing:
-            gaps = ", ".join(f"{key[0]} {key[3]}" for key in missing[:5])
+            unserved = ", ".join(f"{key[0]} {key[3]}" for key in missing[:5])
             if len(missing) > 5:
-                gaps += f", and {len(missing) - 5} more"
+                unserved += f", and {len(missing) - 5} more"
+            where = str(self._store.path)
             raise IncompleteFetch(
-                f"PRISM has no grid for {len(missing)} of the {requested} requested: {gaps}. "
-                f"The other {len(stored_now)} were stored, and everything PRISM does have is on "
-                f"disk — reopen it with prism_climate.open({str(self._store.path)!r}). What a gap "
-                "means is yours to decide; see this error's `missing` and `stored`.",
+                f"PRISM's file tree would not serve {len(missing)} of the {requested} requested: "
+                f"{unserved}. The other {len(stored_now)} were stored, and everything that could "
+                f"be fetched is on disk — reopen it with prism_climate.open({where!r}). PRISM's "
+                "record has no gaps, so this is either a request built wrong or a fault in the "
+                "tree; a later re-run resumes where this left off. See `missing` and `stored`.",
                 stored=stored_now,
                 missing=missing,
             )
@@ -809,7 +811,7 @@ class Destination:
         """The stable/provisional cutoff, and the reason it is absent when it is.
 
         Best-effort like the per-date release record: a metadata outage should not abort a fetch
-        whose file download works. But the reason travels back with the gap rather than being
+        whose file download works. But the reason travels back with the absence rather than being
         thrown away — a swallowed exception is how a walk bug came to be reported as a network
         outage, because the warning that replaced it guessed at a cause it did not have.
         """

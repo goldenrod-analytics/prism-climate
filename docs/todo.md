@@ -44,6 +44,38 @@ tracked in the build sequence (§11), not here.
 
 ---
 
+4. **Settled 2026-09-02 — `GridUnavailable` says what it means now.** Raised by a downstream
+   integrator who asked whether the error conflated "PRISM never published this day" with "the
+   transfer failed". Both premises turned out to be false, and removing them left a better
+   question, which is now answered.
+
+   **What was wrong.** The docstring said "or none after retries" — never true; both transports
+   raise `TransientError` on retry exhaustion. It said "a gap in PRISM's record" — a condition
+   that does not occur; the record has none (findings §7). And the `IncompleteFetch` message told
+   callers "PRISM has no grid for N of the M requested", asserting the false thing outright.
+
+   **What was decided.** The name stays. "Unavailable" is accurate for *the file tree would not
+   serve it*, and renaming a public error breaks a caller's `except` for cosmetic gain. What
+   changed is that the docs and messages now say that, and only that: two anomalies remain — a
+   request built wrong, or a fault in the tree or mirror. Unpublished dates are capped off before
+   a fetch attempts them and never raise.
+
+   It stays a `PermanentError`. A tree fault may clear, so "permanent" is not strictly true of
+   it — but the two cases are indistinguishable at the point of failure, and classifying them as
+   transient would have the transport retry a request that is simply wrong. Nothing retries this
+   for you, deliberately; a later re-run resumes where the fetch left off.
+
+   **What is left, as a separate and smaller question.** The systematic case — five consecutive
+   absences — raises a plain `GridUnavailable` with a distinguishing message. "Your request is
+   wrong" and "one date was not served" are different failures a caller might handle
+   differently, and telling them apart currently means matching on the message. A distinct type
+   would fix that. Not built: it is error granularity rather than naming, and nobody has asked
+   for it.
+A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
+tracked in the build sequence (§11), not here.
+
+---
+
 4. **What should `GridUnavailable` actually be? — open, reframed 2026-09-02.** Raised by a
    downstream integrator building a multi-decade backfill, who asked whether the error conflates
    "PRISM never published this day" with "the transfer failed". Two premises turned out to be
