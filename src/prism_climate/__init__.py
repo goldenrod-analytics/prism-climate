@@ -351,9 +351,9 @@ class Destination:
         self,
         *,
         element: str | Sequence[str],
-        dates: str | Sequence[str] | None = None,
-        start: str | None = None,
-        end: str | None = None,
+        dates: DateInput | Sequence[DateInput] | None = None,
+        start: DateInput | None = None,
+        end: DateInput | None = None,
         res: str | None = None,
         region: str | None = None,
         dataset: str = "an",
@@ -406,14 +406,15 @@ class Destination:
         return self
 
     def remove(
-        self, *, dates: list[str] | None = None, elements: list[str] | None = None
+        self, *, dates: list[DateInput] | None = None, elements: list[str] | None = None
     ) -> list[GridKey]:
         """Prune stored grids by date and/or element. Returns what it removed.
 
-        Dates may be given in any accepted form (``"2024-05-01"`` or ``"20240501"``); they are
-        normalized to the stored token form before matching.
+        Dates may be given in any accepted form (``"2024-05-01"``, ``"20240501"``, or a
+        ``datetime.date``); they are normalized to the stored token form before matching. A
+        ``datetime`` is refused here as it is everywhere else — see :func:`_as_date_token`.
         """
-        normalized = [_digits(d) for d in dates] if dates is not None else None
+        normalized = [_digits(_as_date_token(d)) for d in dates] if dates is not None else None
         return self._store.remove(dates=normalized, elements=elements)
 
     def destroy(self) -> None:
