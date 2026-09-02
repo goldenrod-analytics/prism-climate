@@ -222,11 +222,27 @@ def is_stale(stored_release_date: str | None, live_release_date: str | None) -> 
     return live_release_date != stored_release_date
 
 
-def is_provisional(grid_count: int | None, timestep: str) -> bool:
-    """A grid is provisional while its grid count is below the maximum (8 daily / 7 monthly, §2)."""
+def is_provisional(grid_count: int | None, timestep: str) -> bool | None:
+    """Is this grid still on PRISM's revision climb? ``None`` when that is not known.
+
+    A grid is provisional while its grid count is below the maximum for its timestep
+    (8 daily / 7 monthly, §2). The count is ``None`` when PRISM's metadata service could not be
+    reached at fetch, which means *unknown* — so that is what comes back, matching
+    ``ReleaseInfo.provisional``. Returning ``False`` there would report an unknown grid as
+    settled, and a consumer deciding whether a day may still be revised would skip it.
+
+    Callers testing for stability must therefore write ``is_provisional(...) is False`` rather
+    than ``not is_provisional(...)``: ``not None`` is ``True``, which would put the conflation
+    straight back.
+    """
+    if timestep not in _MAX_GRID_COUNT:
+        raise ValueError(
+            f"unknown timestep {timestep!r}: expected one of "
+            f"{', '.join(sorted(_MAX_GRID_COUNT))} (annual grids follow the monthly progression)"
+        )
     if grid_count is None:
-        return False
-    return grid_count < _MAX_GRID_COUNT.get(timestep, 8)
+        return None
+    return grid_count < _MAX_GRID_COUNT[timestep]
 
 
 def _key_from_list(items: list[str]) -> GridKey:

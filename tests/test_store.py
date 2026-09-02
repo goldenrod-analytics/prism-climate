@@ -7,6 +7,7 @@ per-grid provenance; staleness is decided from the release date, never by re-dow
 
 from __future__ import annotations
 
+import pytest
 from shapely.geometry import Polygon, mapping
 
 from prism_climate._package import parse_package
@@ -115,3 +116,46 @@ def test_is_provisional_from_grid_count(tmp_path) -> None:
     assert is_provisional(7, "daily") is True  # below the daily max of 8 → provisional
     assert is_provisional(8, "daily") is False  # at the max → stable
     assert is_provisional(7, "monthly") is False  # monthly maxes at 7
+
+
+def test_is_provisional_reports_unknown_as_unknown() -> None:
+    """The defect: a count of None means the metadata service was unreachable at
+    fetch, so stability is *unknown*. Returning False reported that as settled,
+    which is the same answer a genuinely stable grid gets — and a consumer
+    deciding whether a day may still be revised would skip it."""
+    assert is_provisional(None, "daily") is None
+    assert is_provisional(None, "monthly") is None
+
+
+@pytest.mark.parametrize(
+    ("count", "timestep", "expected"),
+    [
+        (1, "daily", True),
+        (7, "daily", True),
+        (8, "daily", False),
+        (6, "monthly", True),
+        (7, "monthly", False),
+    ],
+)
+def test_is_provisional_known_counts_are_unchanged(
+    count: int, timestep: str, expected: bool
+) -> None:
+    """The return type changed; the answers did not. The maximum is per timestep
+    (8 daily, 7 monthly), read from the table rather than assumed."""
+    assert is_provisional(count, timestep) is expected
+
+
+def test_is_provisional_names_an_unknown_timestep() -> None:
+    """The `.get(timestep, 8)` default could never fire — `_timestep_of` only
+    produces "daily" or "monthly" — so it silently answered for a timestep it
+    knew nothing about. Removing it leaves a bare KeyError, which says nothing
+    about what the caller did wrong, and this helper is reachable from outside
+    the package."""
+    with pytest.raises(ValueError, match="unknown timestep"):
+        is_provisional(8, "weekly")
+
+    try:
+        is_provisional(8, "weekly")
+    except ValueError as exc:
+        assert "weekly" in str(exc)  # what was given
+        assert "daily" in str(exc) and "monthly" in str(exc)  # and what is valid

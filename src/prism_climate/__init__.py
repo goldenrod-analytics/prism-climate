@@ -11,6 +11,7 @@ the :class:`Destination` handle they return.
 
 from __future__ import annotations
 
+import calendar
 import hashlib
 import json
 import re
@@ -261,7 +262,11 @@ def provisional_boundary(
     end = today or datetime.now(UTC).date().isoformat()
     start = str((np.datetime64(end) - np.timedelta64(420, "D")).astype("datetime64[D]"))
     records = _walk_release_dates(fetcher, element, res, region, start, end)
-    stable = [r for r in records if not is_provisional(r.grid_count, _timestep_of(r.data_date))]
+    # `is False`, not `not ...`: `is_provisional` returns None for an unknown count, and
+    # `not None` is True — which would let an unknown grid become the boundary.
+    stable = [
+        r for r in records if is_provisional(r.grid_count, _timestep_of(r.data_date)) is False
+    ]
     if not stable:
         raise GridUnavailable(f"no stable {element} grid found in releaseDate walk {start}..{end}")
     return max(r.data_date for r in stable)
@@ -276,25 +281,73 @@ def _walk_release_dates(
     in the body (``Invalid date: … / Valid day ranges for the given month are 1 to N``, §2). So we
     ask once; if the body carries no records but names a valid end, we cap and ask again.
     """
-    url = _endpoints.releasedate_url(element, start, res=res, region=region, date2=end)
-    body = _metadata(fetcher, url)
-    records = _parse_release_records(body)
-    if records:
-        return records
-    capped = _valid_end_from_refusal(body)
-    if capped is None:
-        return records  # a genuinely empty answer, not a cap-able refusal
-    url = _endpoints.releasedate_url(element, start, res=res, region=region, date2=capped)
-    return _parse_release_records(_metadata(fetcher, url))
+    # normalise first: the caller may pass "2026-08-31", and the cap PRISM names is a bare
+    # token, so comparing the two as strings would not compare dates.
+    current = _digits(end)
+    for _ in range(_MAX_RANGE_CAPS):
+        url = _endpoints.releasedate_url(element, start, res=res, region=region, date2=current)
+        body = _metadata(fetcher, url)
+        records = _parse_release_records(body)
+        if records:
+            return records
+        capped = _valid_end_from_refusal(body)
+        if capped is None or capped >= current:
+            # not a cap-able refusal, or one that would not move the end — stop rather than spin.
+            return records
+        current = capped
+    return []
+
+
+#: How many times the walk will cap an over-long range end before giving up. PRISM names the
+#: valid range one level up from whatever was wrong, so the deepest real ladder is three
+#: corrections — a range ending next year caps the year, then the month, then the day. One more
+#: than that bounds a service that never converges.
+_MAX_RANGE_CAPS = 4
+
+_INVALID_DATE = re.compile(r"Invalid date:\s*(\d{4})(\d{2})(\d{2})")
+_VALID_DAYS = re.compile(r"Valid day ranges for the given month are\s*\d+\s*to\s*(\d+)")
+_VALID_MONTHS = re.compile(r"Valid month ranges for the given year are\s*\d+\s*to\s*(\d+)")
+_VALID_YEARS = re.compile(r"Valid year ranges are\s*\d{4}\s*to\s*(\d{4})")
 
 
 def _valid_end_from_refusal(body: str) -> str | None:
-    """Read the newest valid date from a PRISM range-refusal body, or ``None`` if it isn't one."""
-    bad = re.search(r"Invalid date:\s*(\d{6})(\d{2})", body)
-    last_day = re.search(r"Valid day ranges for the given month are\s*1\s*to\s*(\d+)", body)
-    if bad and last_day:
-        return f"{bad.group(1)}{int(last_day.group(1)):02d}"  # keep the year+month, cap the day
+    """The newest valid range end PRISM names in a refusal, or ``None`` if this isn't one.
+
+    PRISM writes the refusal three ways, depending on how far past its newest published grid the
+    requested end falls (findings §3, verified live 2026-09-02)::
+
+        end=20260902 → "Valid day ranges for the given month are 1 to 1"
+        end=20261001 → "Valid month ranges for the given year are 1 to 9"
+        end=20270115 → "Valid year ranges are 1981 to 2026"
+
+    Each names the valid range only for the level that was wrong, so capping the year still
+    leaves the month unknown and capping the month still leaves the day unknown. That is why the
+    caller re-asks rather than treating one correction as enough — and why handling only the day
+    form left the walk returning nothing whenever the requested end fell in a month PRISM had not
+    published at all, which is the state it is in for the first day or two of every month.
+    """
+    bad = _INVALID_DATE.search(body)
+    if bad is None:
+        return None
+    year, month = int(bad.group(1)), int(bad.group(2))
+
+    if (days := _VALID_DAYS.search(body)) is not None:
+        last_day = int(days.group(1))
+        if last_day >= 1:
+            return f"{year:04d}{month:02d}{last_day:02d}"
+        # nothing published in this month yet: step back to the end of the previous one.
+        return _month_end(year - 1, 12) if month == 1 else _month_end(year, month - 1)
+    if (months := _VALID_MONTHS.search(body)) is not None:
+        last_month = int(months.group(1))
+        return _month_end(year - 1, 12) if last_month < 1 else _month_end(year, last_month)
+    if (years := _VALID_YEARS.search(body)) is not None:
+        return f"{int(years.group(1)):04d}1231"
     return None
+
+
+def _month_end(year: int, month: int) -> str:
+    """The last day of a month, as a PRISM date token."""
+    return f"{year:04d}{month:02d}{calendar.monthrange(year, month)[1]:02d}"
 
 
 def fetch_normals(
@@ -490,12 +543,9 @@ class Destination:
                     data_date=key[3],
                     release_date=entry.release_date,
                     grid_count=grid_count,
-                    # unknown (not "stable") when the count wasn't captured at fetch.
-                    provisional=(
-                        None
-                        if grid_count is None
-                        else is_provisional(grid_count, _timestep_of(key[3]))
-                    ),
+                    # unknown (not "stable") when the count wasn't captured at fetch —
+                    # `is_provisional` decides that now, so there is one place that does.
+                    provisional=is_provisional(grid_count, _timestep_of(key[3])),
                 )
             )
         return out
@@ -558,8 +608,12 @@ class Destination:
         # as it succeeds, so a mid-fetch failure leaves the earlier variables/dates on disk rather
         # than losing them or returning a partial result (design §7). The metadata-unavailable
         # warning fires at most once for the fetch; the cutoff is queried at most once per element.
-        warned = False
-        cutoffs: dict[str, str | None] = {}
+        # One warning per *source*, not one per fetch: release date and grid count come from the
+        # per-date lookup, the cutoff from the boundary walk. They fail independently and a caller
+        # may reasonably tolerate one and not the other.
+        warned_cutoff = False
+        warned_per_date = False
+        cutoffs: dict[str, tuple[str | None, str | None]] = {}
         requested = 0
         fetched_count = 0
         for element in elements:
@@ -570,7 +624,7 @@ class Destination:
                     continue  # served from disk; this is also how a range resumes (F2)
                 if element not in cutoffs:
                     cutoffs[element] = self._cutoff_best_effort(element, res, region)
-                cutoff = cutoffs[element]
+                cutoff, cutoff_reason = cutoffs[element]
                 ftp_url = _endpoints.ftp_grid_path(
                     element, date, res=res, region=region, dataset=dataset
                 )
@@ -578,7 +632,7 @@ class Destination:
                     element, date, res=res, region=region, dataset=dataset
                 )
                 fetched = self._fetch_bytes(ftp_url=ftp_url, mirror_url=mirror_url)
-                record = self._release_record(element, date, res, region)
+                record, record_reason = self._release_record(element, date, res, region)
                 release_date = record.release_date if record else None
                 grid_count = record.grid_count if record else None
                 # A replace that swaps one vintage for another changes a user's numbers with nothing
@@ -587,15 +641,40 @@ class Destination:
                 # Version metadata is best-effort: the grid download succeeded, so the grid is
                 # stored even when the releaseDate/gridCount service could not be reached — a
                 # missing version field is warned loudly, never dropped silently or aborting.
-                if not warned and (cutoff is None or release_date is None or grid_count is None):
+                if cutoff is None and not warned_cutoff:
                     warnings.warn(
-                        "stored grids without complete version provenance (release date, grid "
-                        "count, and/or provisional cutoff): PRISM's metadata service was "
-                        "unavailable. Re-run when it is reachable to fill these in.",
+                        _provenance_gap_message(
+                            element=element,
+                            date=date,
+                            fields=["prism_provisional_cutoff"],
+                            source="provisional-boundary walk",
+                            reason=cutoff_reason,
+                        ),
                         ProvenanceWarning,
                         stacklevel=3,
                     )
-                    warned = True
+                    warned_cutoff = True
+                absent = [
+                    name
+                    for name, value in (
+                        ("prism_release_date", release_date),
+                        ("prism_grid_count", grid_count),
+                    )
+                    if value is None
+                ]
+                if absent and not warned_per_date:
+                    warnings.warn(
+                        _provenance_gap_message(
+                            element=element,
+                            date=date,
+                            fields=absent,
+                            source="per-date releaseDate lookup",
+                            reason=record_reason,
+                        ),
+                        ProvenanceWarning,
+                        stacklevel=3,
+                    )
+                    warned_per_date = True
                 self._decode_crop_store(
                     key,
                     fetched,
@@ -626,16 +705,21 @@ class Destination:
                 stacklevel=4,
             )
 
-    def _cutoff_best_effort(self, element: str, res: str, region: str) -> str | None:
-        """The stable/provisional cutoff, or ``None`` if the metadata service can't supply it.
+    def _cutoff_best_effort(
+        self, element: str, res: str, region: str
+    ) -> tuple[str | None, str | None]:
+        """The stable/provisional cutoff, and the reason it is absent when it is.
 
         Best-effort like the per-date release record: a metadata outage should not abort a fetch
-        whose file download works. The caller warns loudly when this returns ``None``.
+        whose file download works. But the reason travels back with the gap rather than being
+        thrown away — a swallowed exception is how a walk bug came to be reported as a network
+        outage, because the warning that replaced it guessed at a cause it did not have.
         """
         try:
-            return provisional_boundary(element, res=res, region=region, _fetcher=self._fetcher)
-        except (TransientError, PermanentError, GridUnavailable, ValueError):
-            return None
+            value = provisional_boundary(element, res=res, region=region, _fetcher=self._fetcher)
+        except (TransientError, PermanentError, GridUnavailable, ValueError) as exc:
+            return None, f"{type(exc).__name__}: {exc}"
+        return value, None
 
     def _do_fetch_normals(
         self, *, element: str, timestep: str, periods: list[str], res: str, replace: bool
@@ -739,13 +823,19 @@ class Destination:
     def _fetch_bytes(self, *, ftp_url: str, mirror_url: str) -> Fetched:
         return self._get_fetcher().grid(ftp_url=ftp_url, mirror_url=mirror_url)
 
-    def _release_record(self, element: str, date: str, res: str, region: str) -> Any | None:
+    def _release_record(
+        self, element: str, date: str, res: str, region: str
+    ) -> tuple[Any | None, str | None]:
+        """The releaseDate row for one date, and the reason it is absent when it is."""
         try:
             url = _endpoints.releasedate_url(element, date, res=res, region=region)
             records = _parse_release_records(_metadata(self._get_fetcher(), url))
-        except (TransientError, GridUnavailable, ValueError):
-            return None  # per-date release_date/grid_count is best-effort; a grid still stores
-        return records[0] if records else None
+        except (TransientError, GridUnavailable, ValueError) as exc:
+            # per-date release_date/grid_count is best-effort; the grid still stores.
+            return None, f"{type(exc).__name__}: {exc}"
+        if not records:
+            return None, "the service answered with no record for this date"
+        return records[0], None
 
     def _get_fetcher(self) -> _Fetcher:
         if self._fetcher is None:
@@ -758,6 +848,30 @@ class Destination:
 
 def _metadata(fetcher: _Fetcher, url: str) -> str:
     return fetcher.metadata(url)
+
+
+def _provenance_gap_message(
+    *, element: str, date: str, fields: Sequence[str], source: str, reason: str | None
+) -> str:
+    """Say what was observed, and let the reader infer why.
+
+    The message this replaced asserted a cause — "PRISM's metadata service was unavailable" —
+    which was an inference from one field being ``None``, and there are at least three ways to
+    get that: a real outage, a parse failure, or a bug in the walk. It named all three fields
+    with an "and/or" whether or not they were missing, and it discarded the exception that would
+    have said which. Reported as fact, the wrong cause sends a reader to check their network.
+
+    So: name only the fields actually absent, name the lookup that failed, and carry the caught
+    exception through verbatim.
+    """
+    named = ", ".join(fields)
+    detail = (
+        f" The {source} failed with {reason}." if reason else f" The {source} returned nothing."
+    )
+    return (
+        f"stored {element} {date} without {named}; the grid itself is complete."
+        f"{detail} Re-fetch when it is answering to fill this in."
+    )
 
 
 def _timestep_of(date: str) -> str:
