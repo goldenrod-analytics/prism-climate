@@ -42,8 +42,6 @@ principle rather than on timing.
 A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
 tracked in the build sequence (§11), not here.
 
----
-
 4. **Settled 2026-09-02 — `GridUnavailable` says what it means now.** Raised by a downstream
    integrator who asked whether the error conflated "PRISM never published this day" with "the
    transfer failed". Both premises turned out to be false, and removing them left a better
@@ -75,67 +73,6 @@ A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the
 tracked in the build sequence (§11), not here.
 
 ---
-
-4. **What should `GridUnavailable` actually be? — open, reframed 2026-09-02.** Raised by a
-   downstream integrator building a multi-decade backfill, who asked whether the error conflates
-   "PRISM never published this day" with "the transfer failed". Two premises turned out to be
-   false, and removing them leaves a better question than the one asked.
-
-   **It is not a failed transfer.** Both transports retry with backoff and raise
-   `TransientError` when the attempts run out (`_fetch.py`); `GridUnavailable` is raised in
-   exactly two places, an FTP `550` and an HTTP `404`. The docstring said "or none after
-   retries", which was never true and is what prompted the question. Corrected.
-
-   **And there are no gaps in PRISM's record.** `probe_record_completeness.py` enumerated every
-   date of six years for `tmax` and of 1981 for all seven elements: every one is served
-   (findings.md §7). The requirements clause claimed "a future date, **or a gap in PRISM's
-   record**"; that was an assumption written at the start and never checked. Corrected.
-
-   **So what is left is three conditions, and the name fits none of them well:**
-
-   1. a date not published yet — recurring daily, but "not yet" rather than "never";
-   2. a request built wrong — an element/region/resolution combination PRISM does not serve;
-   3. a fault in the file tree or the mirror, including an FTP failure that fell back to a
-      lagging mirror.
-
-   (1) and (3) are closer to **transient** than permanent, and `GridUnavailable` is a
-   `PermanentError`. (2) is permanent but is a caller bug, not a property of the data. "No grid
-   for the requested date" describes a thing that does not happen.
-
-   **What this reopens.** `IncompleteFetch` and the collect-gaps-across-a-range behaviour were
-   built for gaps that do not exist. They are still useful — a range that runs up to today hits
-   (1) at the end, and a caller does not want that to kill a 16,000-day fetch — but they were
-   justified by the wrong reason, and "impute the missing days" is advice for a situation that
-   does not arise.
-
-   **Shapes to choose between**, none costed yet:
-
-   - *Rename and reclassify.* Say what it is — the file was not served — and stop implying PRISM
-     lacks the data. Whether it stays a `PermanentError` is the substantive part.
-   - *Split it.* A not-yet-published date is a different thing from a bad request, and both are
-     different from a tree fault. Three errors say three things; one says none of them.
-   - *Disambiguate on failure.* On a `404`, ask `releaseDate` whether PRISM claims the grid, and
-     raise `TransientError` if it does. Distinguishes (3) from (1) and (2) at the cost of one
-     extra call on the failure path only.
-   - *Leave it.* The behaviour is defensible; only the naming and the docs were wrong, and both
-     are now corrected.
-
-   Note that *consult metadata before downloading* — the shape originally proposed — is ruled
-   out rather than merely unattractive: metadata is deliberately best-effort so an outage does
-   not stop a grid downloading (design.md §7, an explicit reversal of an earlier abort choice).
-   Treating "no record" as `GridUnavailable` would make a metadata outage look like PRISM has no
-   grids at all.
-
-   **Partly overtaken.** Capping a range at what PRISM has published, and stopping after a
-   run of absences, landed separately — so the two behaviours that made the naming urgent
-   are fixed. What remains is the name itself: `GridUnavailable` still says "no grid for
-   the requested date" for a condition that is now only a request built wrong or a fault
-   in the tree. Less pressing than it was, and still worth settling.
-
-   Blocked on a decision, not on information.
-
-A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
-tracked in the build sequence (§11), not here.
 
 ## Deferred to a later release (post-0.1, in scope eventually)
 
