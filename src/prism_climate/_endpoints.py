@@ -51,17 +51,28 @@ _MONTHLY_FLOOR_YEAR = 1895
 # --- Validation helpers ---------------------------------------------------------------------
 
 
-#: The dataset segment PRISM's tree carries before the resolution (§2). ``an`` is the modeled
-#: all-networks dataset and what this library wants; ``lt`` is the long-term 800m monthly one.
-_DATASETS = frozenset({"an", "lt"})
+#: The only dataset segment this library fetches. PRISM's tree also carries ``lt``, the long-term
+#: 800m monthly dataset, and requirements §2 says twice that we want ``an`` and never ``lt`` — the
+#: same choice as the web service's "do not append /lt" rule. So ``lt`` is refused rather than
+#: merely defaulted away from: it is 800m monthly only, so pairing it with a daily date or 4km is a
+#: combination PRISM does not serve, and accepting it would mean a path nothing here tests failing
+#: as a 404 per date instead of up front.
+_DATASET = "an"
 
 
 def _check_dataset(dataset: str) -> None:
-    if dataset not in _DATASETS:
+    if dataset == _DATASET:
+        return
+    if dataset == "lt":
         raise UnknownDataset(
-            f"unknown dataset {dataset!r}; PRISM's tree carries one of {sorted(_DATASETS)} "
-            "(lowercase). 'an' is the modeled all-networks dataset and the default here."
+            "dataset 'lt' is a real segment in PRISM's tree — the long-term 800m monthly dataset — "
+            "and this library deliberately does not fetch it (requirements §2). Use 'an', the "
+            "modeled all-networks dataset."
         )
+    raise UnknownDataset(
+        f"unknown dataset {dataset!r}; this library fetches 'an' (lowercase), the modeled "
+        "all-networks dataset. PRISM's tree also carries 'lt', which is deliberately not used here."
+    )
 
 
 def _check_region(region: str) -> None:

@@ -56,9 +56,14 @@ def test_ftp_grid_path_monthly_and_annual_live_under_monthly() -> None:
     assert "/monthly/2025/prism_tmean_us_30s_2025.zip" in annual
 
 
-def test_dataset_lt_is_expressible_but_default_is_an() -> None:
+def test_the_dataset_segment_is_an_and_only_an() -> None:
+    """This asserted the opposite until 2026-09-02 — that `lt` was expressible —
+    which contradicted requirements §2 ("we want `an` ... never `lt`") from the
+    first commit, with this test defending the contradiction."""
     assert "/us/an/" in ep.ftp_grid_path("ppt", "20250101")
-    assert "/us/lt/" in ep.ftp_grid_path("ppt", "20250101", dataset="lt")
+
+    with pytest.raises(UnknownDataset):
+        ep.ftp_grid_path("ppt", "20250101", dataset="lt")
 
 
 # --- HTTPS mirror: the same tree path under a different prefix -------------------------------
@@ -243,12 +248,32 @@ def test_the_default_dataset_builds_the_an_path() -> None:
     assert "/time_series/us/an/800m/" in path
 
 
-def test_the_long_term_dataset_is_accepted() -> None:
-    """PRISM's vocabulary is `an`/`lt` (§2). `lt` is not what we want by default, but it is a
-    real segment and asking for it is not a mistake."""
-    path = ep.ftp_grid_path("tmin", "20250501", res="800m", region="us", dataset="lt")
+def test_the_long_term_dataset_is_refused() -> None:
+    """`lt` is a real segment in PRISM's tree and is deliberately not used here.
+    Requirements §2 twice: "we want `an` ... never `lt`", the same choice as the
+    web service's "do not append /lt" rule.
 
-    assert "/time_series/us/lt/800m/" in path
+    It was briefly accepted, on the reasoning that refusing a valid segment made
+    the library narrower than the data. That reasoning ignored a decision already
+    on record — and `lt` is the long-term 800m *monthly* dataset, so pairing it
+    with a daily date or 4km is a combination PRISM does not serve. Accepting it
+    meant a path nothing here tests, failing as a 404 per date rather than up
+    front."""
+    with pytest.raises(UnknownDataset, match="lt"):
+        ep.ftp_grid_path("tmin", "20250501", res="800m", region="us", dataset="lt")
+
+
+def test_the_refusal_of_lt_says_it_is_a_choice_not_an_error() -> None:
+    """A reader who sees `lt` in PRISM's tree and is refused it deserves to know
+    the segment is real and the refusal deliberate, rather than assuming the
+    library has not heard of it."""
+    try:
+        ep.ftp_grid_path("tmin", "20250501", dataset="lt")
+    except UnknownDataset as exc:
+        assert "an" in str(exc)
+        assert "long-term" in str(exc) or "deliberately" in str(exc)
+    else:
+        raise AssertionError("lt must be refused")
 
 
 def test_an_unknown_dataset_is_refused_before_any_request() -> None:
@@ -265,6 +290,6 @@ def test_the_dataset_error_names_what_is_valid() -> None:
     try:
         ep.mirror_grid_url("tmin", "20250501", dataset="AN")
     except UnknownDataset as exc:
-        assert "an" in str(exc) and "lt" in str(exc)
+        assert "'an'" in str(exc)
     else:
         raise AssertionError("an uppercase dataset should be refused; PRISM's segment is lowercase")
