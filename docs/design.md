@@ -794,6 +794,28 @@ one shape now, not one per grid count.
   PRISM's vocabulary is `an`/`lt` (§2), so `UnknownDataset` now refuses anything else up front.
   This narrows what a `404` can mean: with every parameter checked, a request that reaches the
   tree is well-formed, so an absence is a fault rather than a caller mistake.
+- **Each failure says what happened, rather than borrowing `GridUnavailable`.**
+  *(2026-09-02.)* Six places raised it. Two are the real thing — we asked PRISM's server for a
+  file and it said no. The other four borrowed the name, and the borrowing had a practical cost:
+  `except GridUnavailable` around a *read* also caught "this destination holds no `tmax`", which
+  is a mistake in the caller's own code and never touches PRISM.
+
+  - `ElementNotStored` — the destination does not hold that variable. A `PermanentError`, and
+    deliberately **not** under `GridUnavailable`, so a guard against fetch problems no longer
+    swallows a local typo. The message lists what the destination does hold.
+  - `DateNotYetPublished` — every date asked for is unpublished, so there was nothing to fetch.
+    Partial ranges are still capped with a warning; this is the case where nothing is left.
+  - `ProvisionalCutoffUnavailable` — the metadata service could not say which dates have
+    finished the revision climb. A metadata result, not a missing file. Still swallowed by the
+    best-effort cutoff lookup, so a fetch whose download works is unaffected.
+  - `FileTreeUnavailable` — a run of unserved dates, which with no gaps in the record means the
+    tree was restructured, the mirror is down, or the request names a combination PRISM does not
+    serve. This one **does** subclass `GridUnavailable`: it is a fetch failing to get grids, only
+    a worse one, so an existing guard around a fetch keeps working.
+
+  What is left on `GridUnavailable` itself is the two transport raises. That is a breaking change
+  for anyone catching it around `provisional_boundary` or a read, which 0.x permits and the
+  changelog records.
 - **Version status splits along the network boundary: one offline reader, one online check.** The
   manifest already records each grid's release date and grid count at fetch, so reporting the version
   status of stored grids needs no network. `Destination.release_info()` reads it straight from the

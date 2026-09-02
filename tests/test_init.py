@@ -169,7 +169,8 @@ def test_fetch_partial_failure_keeps_earlier_variables(tmp_path) -> None:
     # tmin (fetched before tmax failed) is on disk; reopening finds it, and tmax is absent.
     reopened = pc.open(tmp_path / "nm")
     assert reopened.to_dataarray("tmin").attrs["prism_element"] == "tmin"
-    with pytest.raises(pc.GridUnavailable):
+    # a variable this destination does not hold is a different failure from a fetch problem
+    with pytest.raises(pc.ElementNotStored):
         reopened.to_dataarray("tmax")
 
 
@@ -236,7 +237,8 @@ def test_remove_accepts_dashed_dates(tmp_path) -> None:
     )
     removed = dest.remove(dates=["2025-05-01"], elements=["tmin"])  # dashed, as a user would type
     assert removed == [("tmin", "us", "800m", "20250501")]
-    with pytest.raises(pc.GridUnavailable):
+    # the destination is now empty of tmin, which is a different thing from a fetch failure
+    with pytest.raises(pc.ElementNotStored):
         dest.to_dataarray("tmin")  # gone
 
 

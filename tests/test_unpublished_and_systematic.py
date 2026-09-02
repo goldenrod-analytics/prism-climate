@@ -33,7 +33,12 @@ import warnings
 import pytest
 
 import prism_climate as pc
-from prism_climate._errors import GridUnavailable, IncompleteFetch, TransientError
+from prism_climate._errors import (
+    DateNotYetPublished,
+    GridUnavailable,
+    IncompleteFetch,
+    TransientError,
+)
 
 from .test_init import AREA, FakeFetcher
 
@@ -124,7 +129,7 @@ def test_a_wholly_unpublished_range_raises_rather_than_fetching_nothing(tmp_path
     fake = PublishedThrough(YESTERDAY)
     future = _iso(TODAY + dt.timedelta(days=3))
 
-    with pytest.raises(GridUnavailable):
+    with pytest.raises(DateNotYetPublished):
         _fetch(tmp_path, fake, [future])
 
 

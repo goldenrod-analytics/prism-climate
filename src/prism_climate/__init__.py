@@ -40,7 +40,10 @@ from . import testing as testing
 from ._endpoints import _digits
 from ._errors import (
     AlreadyPresentWarning,
+    DateNotYetPublished,
     DateOutOfRange,
+    ElementNotStored,
+    FileTreeUnavailable,
     GridUnavailable,
     IncompleteFetch,
     MalformedPackage,
@@ -48,6 +51,7 @@ from ._errors import (
     PermanentError,
     PrismClimateError,
     ProvenanceWarning,
+    ProvisionalCutoffUnavailable,
     ReplaceWarning,
     TransientError,
     UnknownDataset,
@@ -86,11 +90,15 @@ __all__ = [
     "testing",
     "PrismClimateError",
     "ProvenanceWarning",
+    "ProvisionalCutoffUnavailable",
     "ReplaceWarning",
     "AlreadyPresentWarning",
     "TransientError",
     "PermanentError",
+    "DateNotYetPublished",
     "DateOutOfRange",
+    "ElementNotStored",
+    "FileTreeUnavailable",
     "GridUnavailable",
     "IncompleteFetch",
     "NotYetPublishedWarning",
@@ -288,7 +296,11 @@ def provisional_boundary(
         r for r in records if is_provisional(r.grid_count, _timestep_of(r.data_date)) is False
     ]
     if not stable:
-        raise GridUnavailable(f"no stable {element} grid found in releaseDate walk {start}..{end}")
+        raise ProvisionalCutoffUnavailable(
+            f"the releaseDate service named no settled {element} grid in {start}..{end}, so the "
+            "provisional cutoff could not be determined. Not a missing grid — PRISM's record has "
+            "no gaps; the service could not tell us."
+        )
     return max(r.data_date for r in stable)
 
 
@@ -699,7 +711,7 @@ class Destination:
                     consecutive_absent += 1
                     if consecutive_absent >= _MAX_CONSECUTIVE_ABSENT:
                         remaining = len(in_scope) - len(stored_now) - len(missing)
-                        raise GridUnavailable(
+                        raise FileTreeUnavailable(
                             f"{consecutive_absent} consecutive dates were not served, ending at "
                             f"{element} {_digits(date)}. PRISM's record has no gaps (findings §7), "
                             f"so a run of absences is a fault rather than data — a request built "
@@ -775,9 +787,10 @@ class Destination:
                 stacklevel=3,
             )
         if requested == 0:
-            raise GridUnavailable(
+            raise DateNotYetPublished(
                 "none of the requested dates have been published yet, so there was nothing to "
-                "fetch. PRISM runs about a day behind; re-run once they are out."
+                "fetch. PRISM runs about a day behind; re-run once they are out and the fetch "
+                "picks up from there."
             )
         if missing:
             unserved = ", ".join(f"{key[0]} {key[3]}" for key in missing[:5])
@@ -820,6 +833,8 @@ class Destination:
         try:
             value = provisional_boundary(element, res=res, region=region, _fetcher=self._fetcher)
         except (TransientError, PermanentError, GridUnavailable, ValueError) as exc:
+            # PermanentError covers ProvisionalCutoffUnavailable; a cutoff we cannot compute is
+            # warned about, never fatal to a fetch whose download works.
             return None, f"{type(exc).__name__}: {exc}"
         return value, None
 
@@ -897,7 +912,11 @@ class Destination:
     def _load_element(self, element: str) -> xr.DataArray:
         keys = sorted((k for k in self._store.keys() if k[0] == element), key=lambda k: k[3])
         if not keys:
-            raise GridUnavailable(f"no stored grids for element {element!r} in this destination")
+            raise ElementNotStored(
+                f"this destination holds no {element!r} grids. It has "
+                f"{sorted({k[0] for k in self._store.keys()})}. Fetch {element!r} into it, or "
+                "open the destination that has it."
+            )
         resolutions = {k[2] for k in keys}
         if len(resolutions) > 1:
             raise PermanentError(
