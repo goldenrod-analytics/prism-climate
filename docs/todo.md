@@ -39,6 +39,44 @@ principle rather than on timing.
    - **Tests of the builders themselves.** They are currently exercised only through the tests
      that happen to use them, plus a handful of direct checks; each parameter is not pinned.
 
+   One more, and it is not like the other three. Those are things left out, which a later
+   release can add without breaking anyone. This one is present and wrong, and it weakens
+   the tests of anybody who trusts it:
+
+   - **Two elements built for the same dates get the same content hash.**
+     `build_dataarray` fills the hash with `f"{index:064d}"`, where the index counts dates.
+     Element is not in it, so a `tmin` and a `tmax` built for the same dates come back
+     byte-identical in that field. A real fetch stores two different files and hashes each
+     one, so the two always differ.
+
+     **Why this one costs a consumer something.** The hash is not decoration; it is a field
+     whose *disagreement* drives what `xarray` does. When two arrays disagree on a
+     coordinate that is not an index, arithmetic drops it silently, and building a
+     `Dataset` from them raises `MergeError` naming it. When they agree, neither happens.
+     So the fixture is faithful in shape and unfaithful in the one field a consumer's
+     handling turns on, and a downstream test written against it exercises neither path.
+     It passes whether or not that consumer handles the case at all — the test that hides
+     the bug it was written to catch.
+
+     Found while designing `gddkit`'s labeled layer, which takes a `tmin` and a `tmax` and
+     had to decide what happens to their provenance. Measured on real builder output: with
+     the hashes as they come, averaging the two keeps every coordinate; with the hashes set
+     apart by hand, the coordinate disappears without a warning.
+
+     **The shape of a fix**, for whoever picks it up. Hash the bytes the builder just made
+     rather than counting dates — the package's own `.tif` is right there, and hashing it
+     mirrors what the library does in production, so the value differs by element and by
+     date on its own and cannot drift from reality again. An explicit `content_sha256=`
+     argument keeps pinning a value for a test that needs one.
+
+     **Nothing currently depends on the value.** The only reference to the counting form is
+     the line that writes it; every test in this repository passes its own hash explicitly.
+     So the change is small, and the only other thing it touches is a docstring.
+
+     The docstring is worth a look at the same time. It says each date gets its own grid so
+     the hash differs per date unless pinned, which is true, and says nothing about two
+     elements — which is where the reader is misled.
+
 A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
 tracked in the build sequence (§11), not here.
 
