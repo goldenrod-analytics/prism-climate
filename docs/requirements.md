@@ -719,13 +719,13 @@ below is a starting proposal (private, underscore-prefixed).
 
 **Fixed constants (packaging §2, do not change after the Trusted Publisher is configured):**
 org `goldenrod-analytics`; distribution/repo name `prism-climate`; import name `prism_climate`;
-license **Apache-2.0**; Python floor **`>=3.11`**; build backend **hatchling + hatch-vcs** (version
+license **Apache-2.0**; Python floor **`>=3.12`**; build backend **hatchling + hatch-vcs** (version
 comes from git tags, not a hardcoded string); release tag format **`v0.1.0`** (leading `v`); publish
 workflow **`publish.yml`**; PyPI environment **`pypi`**.
 
 ```
 prism-climate/                     # repo: goldenrod-analytics/prism-climate
-├── pyproject.toml                 # hatchling + hatch-vcs; dynamic version; Apache-2.0 (SPDX); requires-python >=3.11
+├── pyproject.toml                 # hatchling + hatch-vcs; dynamic version; Apache-2.0 (SPDX); requires-python >=3.12
 ├── README.md                      # §3 contract verbatim; unofficial disclaimer; PRISM citation + terms; support posture
 ├── LICENSE                        # Apache-2.0 full text, first commit
 ├── CHANGELOG.md                   # starts at first commit; numerical-change policy stated at top

@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from typing import Any, Literal, TypeAlias, cast
 
 import numpy as np
+import numpy.typing as npt
 import rioxarray  # noqa: F401  (registers the .rio accessor)
 import xarray as xr
 from pyproj import Transformer
@@ -155,12 +156,16 @@ def _point_xy(point: PointInput) -> tuple[float, float]:
     return (float(x), float(y))
 
 
-def _outside_grid(da: xr.DataArray, gx: np.ndarray, gy: np.ndarray) -> np.ndarray:
+def _outside_grid(
+    da: xr.DataArray, gx: npt.NDArray[np.float64], gy: npt.NDArray[np.float64]
+) -> npt.NDArray[np.bool_]:
     """A boolean per point: True where it falls outside the grid's cell-edge extent."""
     x = da["x"].values
     y = da["y"].values
     res_x = abs(float(x[1] - x[0])) if x.size > 1 else 0.0
     res_y = abs(float(y[1] - y[0])) if y.size > 1 else 0.0
-    xmin, xmax = x.min() - res_x / 2, x.max() + res_x / 2
-    ymin, ymax = y.min() - res_y / 2, y.max() + res_y / 2
+    # float() closes off the Any that xarray's .values hands back, so the comparisons below are
+    # array-against-scalar and the result is typed as the boolean array it is.
+    xmin, xmax = float(x.min()) - res_x / 2, float(x.max()) + res_x / 2
+    ymin, ymax = float(y.min()) - res_y / 2, float(y.max()) + res_y / 2
     return (gx < xmin) | (gx > xmax) | (gy < ymin) | (gy > ymax)

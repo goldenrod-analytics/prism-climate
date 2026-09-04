@@ -11,7 +11,7 @@ name = "prism-climate"                       # frozen (distribution + repo name)
 dynamic = ["version"]                        # version comes from git tags via hatch-vcs
 description = "Unofficial Python client for PRISM gridded climate data"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = "Apache-2.0"                        # SPDX form (PEP 639); do NOT also add a License classifier
 authors = [{ name = "Tim Farkas", email = "tim@goldenrodanalytics.com" }]
 keywords = ["prism", "climate", "gridded", "weather", "xarray", "cog"]
@@ -19,9 +19,9 @@ classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Science/Research",
   "Topic :: Scientific/Engineering :: Atmospheric Science",
-  "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
 ]
 # Libraries constrain (floors, no ceilings) rather than pin. Add an upper bound only where a
 # break is known. This list is authoritative per the library handoff; do not add silently.
@@ -67,9 +67,14 @@ extend-exclude = ["docs"]   # illustrative code in docs/*.md is not shipped code
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+# UP040 wants `type X = ...` in place of `X: TypeAlias = ...`, and became reachable when the
+# floor moved to 3.12. Declined: these aliases are exported API and gddkit reads them, and the
+# `type` form makes them TypeAliasType objects at runtime rather than plain unions. That changes
+# what a consumer gets, which is too much to pay for a style rule.
+ignore = ["UP040"]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.12"
 strict = true
 
 # Geo/raster dependencies ship no type stubs (no py.typed); treat their imports as untyped rather
@@ -77,13 +82,6 @@ strict = true
 [[tool.mypy.overrides]]
 module = ["shapely.*", "rasterio.*", "rioxarray.*", "pyproj.*", "affine.*"]
 ignore_missing_imports = true
-
-# numpy 2.x ships stubs that use the 3.12 `type` statement, which mypy rejects under our 3.11
-# target. Skip following numpy's stubs so that syntax is never parsed; numpy names become untyped.
-[[tool.mypy.overrides]]
-module = ["numpy", "numpy.*"]
-follow_imports = "skip"
-follow_imports_for_stubs = true
 
 # Collect tests only from tests/. The probes/ directory holds live probes against the PRISM
 # service (probe_*.py; see probes/README.md) that must never run in CI — this pins collection

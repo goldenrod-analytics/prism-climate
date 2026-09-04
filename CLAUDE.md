@@ -190,7 +190,7 @@ Trunk-based: feature branches and `main`.
   included. "Branch first" is now enforced rather than remembered. Force-pushing and deleting
   are blocked too — but on `main` only. Feature branches take a `--force-with-lease` freely,
   which the stacked-rebase recipe below depends on.
-- **CI must pass**: `lint`, `test` on 3.11 through 3.13, and `sdist-roundtrip`.
+- **CI must pass**: `lint`, `test` on 3.12 through 3.14, and `sdist-roundtrip`.
 - **A pull request is required. Approvals are not**, deliberately: the review gate here is the
   test-list conversation, which happens before code exists. Requiring a second human on a
   two-person repository would block on availability rather than improve review.
