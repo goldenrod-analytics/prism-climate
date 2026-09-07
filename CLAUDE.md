@@ -186,11 +186,20 @@ Trunk-based: feature branches and `main`.
 
 ### Repository settings, for reference
 
+**One ruleset holds all of this, and nothing else does.** The rules below live in a repository
+ruleset named `protect main`, not on the older branch protection screen. Both systems were
+active until 2026-09-07, each with its own list of required checks, and GitHub enforced the
+union of the two. Raising the Python floor renamed a check, one list was updated, and pull
+requests then blocked on a check that could never run again — with nothing in either screen
+saying which list was at fault. The classic protection was deleted rather than corrected, so
+there is one place to edit and nothing to keep in step. **When a check is renamed, the ruleset
+is the thing to update.**
+
 - **`main` is protected, with no bypass actors.** A direct push fails for everyone, admins
   included. "Branch first" is now enforced rather than remembered. Force-pushing and deleting
   are blocked too — but on `main` only. Feature branches take a `--force-with-lease` freely,
   which the stacked-rebase recipe below depends on.
-- **CI must pass**: `lint`, `test` on 3.11 through 3.13, and `sdist-roundtrip`.
+- **CI must pass**: `lint`, `test` on 3.12 through 3.14, and `sdist-roundtrip`.
 - **A pull request is required. Approvals are not**, deliberately: the review gate here is the
   test-list conversation, which happens before code exists. Requiring a second human on a
   two-person repository would block on availability rather than improve review.
