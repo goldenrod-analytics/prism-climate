@@ -221,7 +221,10 @@ is the thing to update.**
   included. "Branch first" is now enforced rather than remembered. Force-pushing and deleting
   are blocked too — but on `main` only. Feature branches take a `--force-with-lease` freely,
   which the stacked-rebase recipe below depends on.
-- **CI must pass**: `lint`, `test` on 3.12 through 3.14, and `sdist-roundtrip`.
+- **CI must pass**: `lint`, `test` on 3.12 through 3.14, `sdist-roundtrip`, and `pr-title`,
+  which holds the pull request title to Conventional Commits. That check runs only on pull
+  requests, so it lives in its own workflow: a required check that gets skipped on a push
+  would block every pull request forever.
 - **A pull request is required. Approvals are not**, deliberately: the review gate here is the
   test-list conversation, which happens before code exists. Requiring a second human on a
   two-person repository would block on availability rather than improve review.
