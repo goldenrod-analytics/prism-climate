@@ -15,6 +15,14 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_commit_subject.py"
 
+# The sdist ships the package and its tests, not the repository's tooling, so `scripts/` is
+# absent when the suite runs against the installed package. These test that tooling rather than
+# anything a user installs, so they stand down there instead of dragging dev scripts into the
+# distribution to satisfy themselves.
+pytestmark = pytest.mark.skipif(
+    not SCRIPT.exists(), reason="repository tooling; scripts/ is not shipped in the sdist"
+)
+
 TYPES = ["feat", "fix", "docs", "test", "refactor", "perf", "build", "ci", "chore", "revert"]
 
 
