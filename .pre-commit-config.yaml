@@ -1,6 +1,10 @@
 # Runs automatically on `git commit`. Enable once per clone with:  pre-commit install
 # Secret scanning here is a hook, not a discipline — the repo is public and history is permanent.
 # Pinned revs below are a starting point; bump them with `pre-commit autoupdate`.
+# Hooks run at `pre-commit` unless they say otherwise, so installing the commit-msg stage
+# below does not also re-run ruff and gitleaks against the message file.
+default_stages: [pre-commit]
+
 repos:
   # Keep this rev in step with the ruff in pyproject's dev group and CI (currently 0.16.5). A stale
   # pin diverges from CI: the local hook and `uv run ruff format --check .` disagree (e.g. on
@@ -35,3 +39,19 @@ repos:
         entry: python scripts/check_forbidden_terms.py
         language: system
         types: [text]
+
+      # The same scan, over the commit message. A clean diff with the client named in the
+      # message used to pass, because the hook above only ever sees files.
+      - id: forbidden-terms-commit-msg
+        name: no client names / business-IP content (commit message)
+        entry: python scripts/check_forbidden_terms.py
+        language: system
+        stages: [commit-msg]
+
+      # Conventional Commits. CI runs this same script against the pull request title, which
+      # is what a squash merge actually writes to `main`.
+      - id: commit-subject
+        name: conventional commit subject
+        entry: python scripts/check_commit_subject.py
+        language: system
+        stages: [commit-msg]
