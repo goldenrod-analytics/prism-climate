@@ -1,0 +1,23 @@
+# A squash merge writes the pull request TITLE to `main`, not the branch's commit messages, so
+# the title is the thing that has to satisfy Conventional Commits. This runs the same script the
+# `commit-msg` hook runs, so the local rule and the enforced rule cannot drift apart.
+#
+# Its own workflow, triggered only on pull requests, so the check never has to be skipped on a
+# push. A required check that skips is a check that blocks forever.
+name: pr-title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the title against Conventional Commits
+        # Through the environment, never interpolated into the shell: a title is attacker-
+        # controlled text and `${{ }}` inside `run:` would execute whatever it contains.
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 scripts/check_commit_subject.py --text "$PR_TITLE"

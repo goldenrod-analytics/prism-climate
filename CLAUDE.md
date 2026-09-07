@@ -146,6 +146,13 @@ numerical semantics. See `docs/requirements.md` §5.
 
 ### Never commit secrets, client data, or unvetted PRISM grids
 
+- **The hooks run on the commit message too, not just the files.** A clean diff with a client
+  named in the commit message used to pass, because the scan only ever saw staged files -- and
+  a message cannot be edited once it is on a closed pull request. Enable both stages in a fresh
+  clone: `pre-commit install --hook-type commit-msg`. Client names live in a git-ignored local
+  file, so a clone without it checks only the generic phrases; the hook now says so rather than
+  reporting a pass. **Nothing guards a pull request title, body, or comment** -- those never
+  pass through git, so `/audit-diff` and care are what cover them.
 - No credentials, tokens, or keys anywhere in the repo — including config or environment files
   checked into git. Releasing to PyPI uses Trusted Publishing via OIDC, so a long-lived PyPI
   token should not exist in the first place. Secret scanning runs as a pre-commit hook
@@ -176,6 +183,21 @@ numerical semantics. See `docs/requirements.md` §5.
 ## Git
 
 Trunk-based: feature branches and `main`.
+
+### Commit subjects follow Conventional Commits
+
+`type(optional scope)!: description`, at most 100 characters -- longer than the usual 72,
+because subjects here are full sentences and the longest on `main` is 92. Types: `feat`,
+`fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`, `revert`. A `!` marks a
+breaking change. Scope is optional and its vocabulary is deliberately open.
+
+**The pull request title is the one that counts.** Pull requests are squash merged, so the
+title becomes the subject on `main` and the branch's own commit messages are discarded.
+`scripts/check_commit_subject.py` is therefore run twice, from one rule set: the `commit-msg`
+hook checks each local commit, and the `pr-title` workflow checks the title. Two tools would
+drift; one script cannot.
+
+Adopted 2026-09-07. Subjects before that date are not conventional and are left alone.
 
 - Commit or push only when asked. If on `main`, branch first.
 - `docs/context/shared/packaging-handoff.md` owns CI, versioning, and release policy for both

@@ -35,12 +35,15 @@ BUSINESS_TERMS: list[str] = [
 
 LOCAL_TERMS_FILE = "scripts/forbidden-terms.local"
 
-# The audit's own files necessarily contain these phrases as data; never scan them.
+# The audit's own files necessarily contain these phrases as data; never scan them. The test
+# suite belongs here for the same reason: it feeds the guard a business phrase to prove the
+# guard still bites, and scanning it would make that test impossible to commit.
 SKIP_PATHS = {
     "scripts/check_forbidden_terms.py",
     "scripts/forbidden-terms.local",
     "scripts/forbidden-terms.local.example",
     ".claude/commands/audit-diff.md",
+    "tests/test_forbidden_terms.py",
 }
 
 
@@ -49,6 +52,14 @@ def load_local_terms(repo_root: Path) -> list[str]:
     comments). Missing file is fine — the generic terms still run."""
     path = repo_root / LOCAL_TERMS_FILE
     if not path.exists():
+        # Say so. The file is git-ignored and per-clone, so a fresh clone silently checked
+        # nothing but the generic phrases below -- a guard that prints "Passed" while the
+        # client-name half of it is switched off.
+        print(
+            f"warning: {LOCAL_TERMS_FILE} not found -- client names are NOT being checked. "
+            f"Copy {LOCAL_TERMS_FILE}.example to that path and fill it in.",
+            file=sys.stderr,
+        )
         return []
     terms = []
     for line in path.read_text(encoding="utf-8").splitlines():
