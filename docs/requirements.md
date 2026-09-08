@@ -449,6 +449,18 @@ two phases, and the split is deliberate.
   That box is the destination's one extent, recorded in the manifest (§7). Fetching **defines the
   area; it does not mask** — the stored raster is the rectangle, so a mask nobody planned at fetch
   time can still be applied later.
+- **Or `geometry=None`, which keeps the grid as PRISM serves it.** *(2026-09-08.)* A national
+  archive is a real use, and the only way to build one used to be a bounding box drawn around the
+  country — which a caller has to look up, which trims the archive at an edge if it is slightly
+  wrong, and whose failure shows up much later as a missing cell somewhere else. Saying it outright
+  removes the guess, and removes work: no clip to a box that cannot remove a cell, and no re-encode
+  of a raster nothing has changed, so the stored `.tif` is the file PRISM sent. Measured at 647 ms
+  a grid stored against a national box and 441 ms as served, with identical bytes on disk.
+
+  `geometry` stays a **required** keyword: `None` is a thing a caller says, not a default they
+  drift into. Such a destination has no area of its own, so `Destination.geometry` is `None`, a read
+  is not checked against a stored extent, and `mask=` without `geometry=` raises rather than
+  returning an unmasked array.
 - **Masking is opt-in, never the fetch default.** Setting the cells outside (or inside) a geometry to
   `NaN` is a separate, irreversible choice, so it is asked for rather than assumed: available at fetch
   and, more usually, at load time as a `mask` option (outside / inside / none). A raster is always
@@ -512,9 +524,11 @@ and becomes an ordinary convenience. The bytes still have to land somewhere; tha
 **directory the user controls**, not a managed cache. No eviction, no size limits, no automatic
 index — for a user who wants CONUS grids it is simply where the output goes.
 
-- **Grids cropped to the destination's extent.** A destination covers one geometry (F5, §7): each
-  grid is fetched whole from PRISM, cropped in memory to that geometry's bounding box (plus a small
-  buffer), and written cropped — the full CONUS zip is discarded, not stored. Every grid in a
+- **Grids cropped to the destination's extent**, unless the destination was told to keep them whole.
+  A destination covers one geometry (F5, §7): each grid is fetched whole from PRISM, cropped in
+  memory to that geometry's bounding box (plus a small buffer), and written cropped — the full CONUS
+  zip is discarded, not stored. A destination fetched with `geometry=None` skips the crop and stores
+  the grid as served. Every grid in a
   destination shares that one extent, so a mask or a point extraction computed on read never needs a
   re-fetch. A different area is a different destination — which FTP makes cheap, since it lets you
   re-fetch freely. (This reverses the old full-CONUS cache: that stored the whole grid because the
@@ -622,7 +636,12 @@ grids = pc.fetch("~/prism/nm", element=["tmin", "tmax"],   # one variable or a l
 
 # Re-open an existing destination later — no session state; the manifest is the source of truth.
 grids = pc.open("~/prism/nm")
-grids.geometry                                      # the area this destination covers
+grids.geometry                                      # the area this destination covers (None if whole)
+
+# ...or keep the grid as PRISM serves it, for an archive that answers questions nobody has asked
+# yet. Downloads cost per date and not per area, so this costs disk and no extra time.
+nation = pc.fetch("~/prism/us", element="tmin", start="2024-05-01", end="2024-05-31",
+                  geometry=None, res="4km")
 grids.fetch(element="tmin", dates=["2025-05-22"])   # extend — geometry inherited, never re-passed
 stale = grids.check_updates(element="tmin")                       # one ping: keys PRISM re-released
 grids.fetch(element="tmin", dates=[k[3] for k in stale], replace=True)   # version bump

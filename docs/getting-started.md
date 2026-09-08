@@ -79,6 +79,44 @@ format: `start="2024-05-01"` expands daily, `"2024-05"` monthly, `"2024"` annual
 it left off. (We'll keep working with the single 2024-05-01 grid below; a full range appears later,
 in the time-series section.)
 
+## Keep the whole grid
+
+If you want an archive rather than an answer to one question, pass `geometry=None` and the grid is
+stored as PRISM serves it:
+
+```python
+us = pc.fetch(
+    "~/prism/us",
+    element="tmin",
+    start="2024-05-01",
+    end="2024-05-31",
+    geometry=None,          # keep the grid as PRISM serves it
+    res="4km",
+)
+```
+
+This follows from the cost model above: the whole grid comes down either way, so a national archive
+costs the same downloads as one cell and only more disk. One of these answers questions about places
+nobody had thought of when it was fetched, where a destination cropped to nine cells answers exactly
+those nine forever.
+
+The alternative — a bounding box drawn around the country — is a number you have to look up, and if
+it is slightly wrong the archive is trimmed at an edge and nothing says so. You would find out much
+later, as a missing cell in some other analysis.
+
+Saying `None` is also faster per grid, because there is no clip to a box that cannot remove a cell
+and no re-encoding of a raster nothing has changed. What lands on disk is the file PRISM sent.
+
+Such a destination has no area of its own, which shows up in three places:
+
+```python
+us.geometry                                   # None
+us.to_dataarray("tmin", geometry=my_farms)    # crop on read instead — no stored extent to exceed
+us.to_dataarray("tmin", mask="outside")       # raises: a mask needs a shape, so pass geometry= too
+```
+
+`geometry` is still required. `None` is something you say, not something you get by forgetting it.
+
 ## Load grids as xarray
 
 `to_dataarray` returns one variable as a `(time, y, x)` array, cropped to the destination's extent,

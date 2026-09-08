@@ -82,7 +82,7 @@ class Store:
         *,
         region: str,
         resolution: str,
-        geometry: dict[str, Any],
+        geometry: dict[str, Any] | None,
         entries: dict[GridKey, ManifestEntry],
         kind: str = "time_series",
     ) -> None:
@@ -102,7 +102,7 @@ class Store:
         *,
         region: str,
         resolution: str,
-        geometry: dict[str, Any],
+        geometry: dict[str, Any] | None,
         kind: str = "time_series",
     ) -> Store:
         """Initialise a new destination directory with one extent, fixed here (F5)."""
@@ -148,8 +148,14 @@ class Store:
     # --- reads ------------------------------------------------------------------------------
 
     @property
-    def geometry(self) -> BaseGeometry:
-        """The one extent this destination covers (from the manifest)."""
+    def geometry(self) -> BaseGeometry | None:
+        """The area this destination covers, or ``None`` when it keeps the grid as PRISM serves it.
+
+        ``None`` is not "unknown". It records that the fetch was told to keep the whole grid, so
+        there is no extent to crop to, to check a read against, or to lend to a mask.
+        """
+        if self._geometry is None:
+            return None
         return shape(self._geometry)
 
     def has(self, key: GridKey) -> bool:

@@ -149,7 +149,7 @@ principle rather than on timing.
    The guide now says it in "The mental model", next to the line the consequence follows from, and
    says to ask for the wider area up front if the disk is there.
 
-7. **Offer a way to keep the national grid without inventing a bounding box.** Companion to item 6:
+7. **Done 2026-09-08 — the national grid can be kept without inventing a bounding box.** Companion to item 6:
    that one asks for the cost model to be documented, this one asks for the archive-building case
    to be a first-class call rather than a trick.
 
@@ -164,10 +164,25 @@ principle rather than on timing.
    so a clip that cannot remove anything is measurable waste repeated once per grid, and an archive
    job is thousands of grids.
 
-   Something like `geometry=None` meaning "keep the grid as served", or a named constant for the
-   national extent, would say the intent in the call. The shape is the maintainer's to choose; what
-   the consumer needs is a way to ask for the whole grid that does not depend on the caller knowing
-   the extent.
+   **Done 2026-09-08 — `geometry=None` keeps the grid as PRISM serves it.** No box to look up, and
+   nothing to get slightly wrong. `geometry` stays a required keyword, so `None` is a thing a caller
+   says rather than one they drift into by forgetting the most consequential argument a fetch takes.
+
+   It removes work rather than adding it: no clip to a box that cannot remove a cell, and no
+   re-encode of a raster nothing has changed. Measured at 647 ms a grid stored against a national
+   box and 441 ms as served, with identical bytes on disk — a third of the local work was the clip
+   and the rewrite. On the 5,500 grids below, about 19 minutes. The stored `.tif` is now the file
+   PRISM sent, so `content_sha256` describes the bytes on disk as well as the download, which it
+   cannot do for a cropped destination.
+
+   The other shape this entry offered — a named constant holding the national extent — was not
+   taken. It still runs the clip, and it can still trim an edge if PRISM's extent ever differs from
+   the number. Not clipping beats clipping to a figure we hope is right.
+
+   Three things follow on the read side, each one a question with no answer when there is no extent:
+   a read geometry is not checked against a stored extent, `mask=` without `geometry=` raises rather
+   than returning an unmasked array, and `buffer=` at fetch is refused, since a margin around
+   nothing would leave a caller believing they had widened something.
 
    **Why anyone wants this.** The archive, not the analysis. Downloads cost per date and not per
    area (item 6), so one national archive over a date range serves every location in it forever,
