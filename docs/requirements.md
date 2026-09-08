@@ -371,6 +371,14 @@ normals, which carry *no* `normals` segment at all). Store it verbatim as in the
 tmin/tmax it's given. So PRISM's 12Z day definition — now established (the verified-facts section, §2)
 — is *this library's* to carry and stamp, not `gddkit`'s.
 
+**A version field the whole cube cannot supply is left off it.** *(2026-09-08.)* The rule above —
+these three may be absent — is stated per array. A destination can hold grids that disagree, because
+the metadata service was reachable for some dates and not others, and stacking them into one cube
+has to say something about a field that only some dates have. It says nothing: the field is left off
+the cube, with a loud `ProvenanceWarning` naming the dates that lack it. `Destination.release_info`
+still reports the stored value per grid, so nothing is lost, and a consumer's existing handling for
+"this field is absent" is the handling for this too.
+
 **The core, and what merely travels.** *(2026-09-02.)* Two of the attributes above are the
 core a consumer must *read* in order to interpret the numbers at all: `units`, because a
 degree-day sum computed on °F is a different number, and the day definition, because a sum

@@ -789,6 +789,32 @@ one shape now, not one per grid count.
   `CONTRACT_CORE`, and both are in `_SHARED_ATTRS` so a cube and a `Dataset` carry the pair the
   way a single grid does. `prism_day_definition` is kept and not deprecated — removing a name
   callers already read buys nothing.
+- **A field that is not on every grid is left off the cube, with a warning.** *(2026-09-08.)*
+  A fetch that cannot reach PRISM's metadata service stores the grid and leaves the version fields
+  absent — deliberate, warned about, and in the contract as "these three may be absent". A later
+  fetch into the same destination while the service is up stores them, and the destination then
+  holds grids that disagree about which fields they carry.
+
+  Such a destination could not be read **at all**: `xr.concat` refuses a coordinate that is not on
+  every member, so the read failed with `ValueError: coordinate 'prism_release_date' not present in
+  all datasets` — a message naming nothing a caller could act on — and none of the destination came
+  back, not even the dates that were fine.
+
+  `_provenance_every_grid_carries` now promotes only the fields present on all of them and warns,
+  as `ProvenanceWarning`, naming the dates that lack each and pointing at `release_info`. This is
+  the contract's own rule one level up: where the cube cannot say a field for every date, it does
+  not claim it for any. The dropped field comes off the attributes too — leaving it there would be
+  worse than the error it replaces, because the cube would then carry one grid's release date as a
+  single value describing every date, the exact collision the per-date promotion exists to prevent.
+  The three version fields are recorded or omitted together by a fetch, so the warning groups
+  fields by which dates are missing them and says it once.
+
+  **The alternative was filling the gaps.** A `None` per missing date invents an "unknown" the
+  contract does not have, and turns `prism_grid_count` from an integer coordinate into an object
+  one. Refusing with a better message was the other option, and it leaves a caller holding a
+  destination whose temperature data is fine and unreadable because a release date is missing.
+  Nothing is lost by dropping: the manifest keeps the per-grid values and `release_info` reports
+  them.
 - **`geometry=None` keeps the grid as PRISM serves it.** *(2026-09-08.)* Building an archive of
   whole grids used to mean passing a bounding box drawn around the country: a number the caller has
   to look up, that trims the archive at an edge if it is slightly wrong, and whose failure surfaces
