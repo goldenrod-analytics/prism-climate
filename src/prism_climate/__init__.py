@@ -239,7 +239,7 @@ def fetch(
     dates: DateInput | Sequence[DateInput] | None = None,
     start: DateInput | None = None,
     end: DateInput | None = None,
-    geometry: GeometryInput,
+    geometry: GeometryInput | None,
     res: str = "800m",
     region: str = "us",
     dataset: str = "an",
@@ -267,7 +267,8 @@ def fetch(
     were available to that day's model run (findings §6), so declining it is a real trade; it is
     recorded in the manifest rather than silently absent.
     """
-    geom = _resolve_geometry(geometry)
+    geom = _resolve_geometry(geometry) if geometry is not None else None
+    _refuse_a_buffer_around_nothing(geom, buffer)
     store = _open_or_create_store(dest, region=region, resolution=res, geometry=geom)
     destination = Destination(store, fetcher=_fetcher)
     destination._do_fetch(
@@ -414,7 +415,7 @@ def fetch_normals(
     element: str,
     timestep: str,
     period: str | Sequence[str],
-    geometry: GeometryInput,
+    geometry: GeometryInput | None,
     res: str = "800m",
     region: str = "us",
     replace: bool = False,
@@ -426,7 +427,7 @@ def fetch_normals(
     placeholder period (e.g. ``"202005"``), so keeping the two apart is what stops a normal from
     being stacked onto a run of real dates. ``period`` is one token or a list (e.g. every month).
     """
-    geom = _resolve_geometry(geometry)
+    geom = _resolve_geometry(geometry) if geometry is not None else None
     store = _open_or_create_store(
         dest, region=region, resolution=res, geometry=geom, kind="normals"
     )
@@ -452,8 +453,13 @@ class Destination:
         self._fetcher: _Fetcher | None = fetcher
 
     @property
-    def geometry(self) -> BaseGeometry:
-        """The area this destination covers (from the manifest)."""
+    def geometry(self) -> BaseGeometry | None:
+        """The area this destination covers (from the manifest).
+
+        ``None`` when the fetch was told to keep the grid as PRISM serves it. That is a recorded
+        choice rather than a missing value: such a destination has no extent to crop to, to check a
+        read against, or to lend to a mask.
+        """
         return self._store.geometry
 
     # --- writes -----------------------------------------------------------------------------
@@ -596,12 +602,21 @@ class Destination:
         code that says so.
         """
         da = self._load_element(element, dates=_optional_dates(dates, start, end))
+        extent = self._store.geometry
         geom = _resolve_geometry(geometry) if geometry is not None else None
         if geom is not None:
-            _check_within_extent(geom, self._store.geometry)
+            if extent is not None:
+                _check_within_extent(geom, extent)
             da = crop_bbox(da, bbox_of(geom))
         if mask is not None:
-            da = mask_geometry(da, geom or self._store.geometry, mode=mask)
+            shape_to_follow = geom if geom is not None else extent
+            if shape_to_follow is None:
+                raise PermanentError(
+                    "this destination keeps the grid as PRISM serves it, so it has no geometry of "
+                    "its own for a mask to follow. Pass geometry= alongside mask= to say which "
+                    "shape to mask against."
+                )
+            da = mask_geometry(da, shape_to_follow, mode=mask)
         return da
 
     def to_dataset(
@@ -974,10 +989,17 @@ class Destination:
             grid_count=grid_count,
             provisional_cutoff=provisional_cutoff,
         )
-        resolution = key[2]
-        pad = buffer if buffer is not None else _CELL_DEGREES.get(resolution, 0.0) / 2
-        cropped = crop_bbox(da_full, bbox_of(self._store.geometry, buffer=pad))
-        stored = replace(pkg, tif=_encode_cog(cropped))
+        extent = self._store.geometry
+        if extent is None:
+            # Keep the grid as served. The clip would remove nothing, and re-encoding a raster
+            # nothing has changed is the same cost again — on an archive of thousands of grids
+            # both are real time for no effect, so what lands on disk is the file PRISM sent.
+            stored = pkg
+        else:
+            resolution = key[2]
+            pad = buffer if buffer is not None else _CELL_DEGREES.get(resolution, 0.0) / 2
+            cropped = crop_bbox(da_full, bbox_of(extent, buffer=pad))
+            stored = replace(pkg, tif=_encode_cog(cropped))
         self._store.write(
             key,
             stored,
@@ -1309,7 +1331,7 @@ def _open_or_create_store(
     *,
     region: str,
     resolution: str,
-    geometry: BaseGeometry,
+    geometry: BaseGeometry | None,
     kind: str = "time_series",
 ) -> Store:
     path = Path(dest)
@@ -1322,8 +1344,22 @@ def _open_or_create_store(
             )
         return store
     return Store.create(
-        path, region=region, resolution=resolution, geometry=mapping(geometry), kind=kind
+        path,
+        region=region,
+        resolution=resolution,
+        geometry=mapping(geometry) if geometry is not None else None,
+        kind=kind,
     )
+
+
+def _refuse_a_buffer_around_nothing(geometry: BaseGeometry | None, buffer: float | None) -> None:
+    """``buffer`` widens the crop box. With nothing being cropped there is nothing to widen, and
+    accepting it silently would leave a caller believing they had margin they never lost."""
+    if geometry is None and buffer is not None:
+        raise PermanentError(
+            "buffer= widens the area a grid is cropped to, and geometry=None keeps the whole grid, "
+            "so there is nothing for it to widen. Drop buffer=, or pass the area you want."
+        )
 
 
 def _check_within_extent(geometry: BaseGeometry, extent: BaseGeometry) -> None:

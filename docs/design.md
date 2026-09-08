@@ -349,7 +349,8 @@ PointInput    = tuple[float, float] | Point
 MaskMode      = Literal["outside", "inside"] | None
 
 def fetch(dest: str | Path, *, element: str | Sequence[str], dates: str | Sequence[str],
-          geometry: GeometryInput, res: str = "800m", region: str = "us",
+          geometry: GeometryInput | None,       # required; None keeps the grid as served
+          res: str = "800m", region: str = "us",
           dataset: str = "an", buffer: float | None = None,
           replace: bool = False) -> "Destination": ...   # element: one variable or a list
 def open(dest: str | Path) -> "Destination": ...      # read the manifest for a local destination directory
@@ -788,6 +789,28 @@ one shape now, not one per grid count.
   `CONTRACT_CORE`, and both are in `_SHARED_ATTRS` so a cube and a `Dataset` carry the pair the
   way a single grid does. `prism_day_definition` is kept and not deprecated — removing a name
   callers already read buys nothing.
+- **`geometry=None` keeps the grid as PRISM serves it.** *(2026-09-08.)* Building an archive of
+  whole grids used to mean passing a bounding box drawn around the country: a number the caller has
+  to look up, that trims the archive at an edge if it is slightly wrong, and whose failure surfaces
+  much later as a missing cell in some unrelated analysis. `None` says it instead.
+
+  `geometry` stays a required keyword with no default, so `None` is something a caller says rather
+  than something they drift into by forgetting the most consequential argument a fetch takes. The
+  manifest stores a null geometry, `Store.geometry` and `Destination.geometry` return `None`, and
+  `_decode_crop_store` skips both the clip **and** the re-encode — so the stored `.tif` is the file
+  PRISM sent, and `content_sha256` describes the bytes on disk as well as the download, which it
+  cannot do for a cropped destination. Measured at 647 ms a grid stored against a national box and
+  441 ms as served, with identical bytes on disk: a third of the local work was a clip that could
+  not remove a cell followed by rewriting what it had not changed.
+
+  Three consequences on the read side, each one a thing that has no answer without an extent:
+  `_check_within_extent` is skipped, since there is nothing to be wider than; `mask=` without
+  `geometry=` raises rather than returning an unmasked array; and `buffer=` at fetch is refused,
+  since a margin around nothing would leave a caller believing they had widened something.
+
+  **Not a named constant holding the national bounding box**, which was the other shape the report
+  offered. That still runs the clip, and it can still trim an edge if PRISM's extent ever differs
+  from the number. Not clipping beats clipping to a figure we hope is right.
 - **A read can ask for part of a destination, and refuses a date that is not there.**
   *(2026-09-08.)* `dates=` / `start=` / `end=` on `to_dataarray`, `to_dataset` and
   `extract_points` filter the stored keys inside `_element_keys`, before any grid is opened, so

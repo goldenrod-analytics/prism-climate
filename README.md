@@ -47,6 +47,12 @@ grids = pc.fetch(
 da = pc.open("~/prism/nm").to_dataarray("tmin")  # reopen anytime; no session state
 da.attrs["units"]  # 'degC' — always set, never inferred
 
+# Or keep the grid as PRISM serves it, for an archive rather than one answer. Downloads cost
+# per date and not per area, so this costs disk and no extra time.
+us = pc.fetch(
+    "~/prism/us", element="tmin", start="2024-05-01", end="2024-05-31", geometry=None, res="4km"
+)
+
 # Read part of a large destination: only the dates asked for are opened.
 grids.dates(element="tmin")  # what is in there, from the manifest
 week = grids.to_dataarray("tmin", start="2024-05-01", end="2024-05-08")
