@@ -39,6 +39,7 @@ from prism_climate._errors import (
     TransientError,
 )
 
+from ._clock import utc_today
 from .test_init import AREA, FakeFetcher
 
 # Data dates the fake reports as fully re-processed. The newest is the boundary.
@@ -338,7 +339,7 @@ def test_a_fetch_finds_the_cutoff_when_this_month_is_unpublished(tmp_path) -> No
     throughout. Here the warning is turned into an error, so a single one fails
     the test.
     """
-    today = _dt.date.today()
+    today = utc_today()
     first_of_this_month = today.replace(day=1)
     last_month_end = first_of_this_month - _dt.timedelta(days=1)
     upstream = PrismLikeMetadata(newest=last_month_end.strftime("%Y%m%d"))

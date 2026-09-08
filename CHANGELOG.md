@@ -69,6 +69,9 @@ a real project. A version number, once uploaded to PyPI, can never be reused —
 - A non-404 4xx from the mirror raises `PermanentError`, not `TransientError`.
 - `extract_points` returns `(time,)` for a single point and `(time, point)` for several, matching
   the data contract.
+- The test suite reads today from UTC, the way the library does, instead of from the machine's
+  clock. Two tests failed between UTC midnight and local midnight in any zone west of Greenwich;
+  they now pass everywhere. The library itself was correct throughout.
 
 ### Changed numerics
 - First implementation: the store now decides which grid *vintage* it serves. Because that changes

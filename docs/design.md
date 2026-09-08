@@ -507,6 +507,15 @@ PrismClimateError
   test. The one live counterpart to the walkthrough is `probes/probe_getting_started_smoke.py`, which
   runs the guide's actual blocks against real PRISM and asserts the *values the guide prints*, so a
   drift between the guide and reality fails loudly — run by hand before a release, never in CI.
+- **Tests read today from UTC, never from the machine.** The library reads today from UTC, because a
+  PRISM day ends at 12Z (12:00 UTC) and this project's rules forbid inferring the day boundary. A
+  test that read its own from `date.today()` disagreed with the code it was testing for the hours
+  between UTC midnight and local midnight, and two tests failed every evening west of Greenwich
+  while passing on every CI runner, which is UTC. So tests call `tests/_clock.py:utc_today` instead.
+  `tests/test_clock.py` checks that three ways: it re-runs the affected tests in a subprocess pinned
+  to UTC-11 and to UTC+13, it checks that the helper returns the same date in both zones where the
+  local clock returns different ones, and it scans the suite for anyone reading the machine's clock
+  again. The zone has to be set before the process starts, because Windows has no `time.tzset`.
 - **This section is the plan and the fixtures; the detailed list of tests for each module is still a
   conversation** held when that module is built (the primary review gate in `CLAUDE.md`).
 
