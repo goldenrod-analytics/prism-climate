@@ -40,9 +40,10 @@ from prism_climate._errors import (
     TransientError,
 )
 
+from ._clock import utc_today
 from .test_init import AREA, FakeFetcher
 
-TODAY = dt.date.today()
+TODAY = utc_today()
 YESTERDAY = TODAY - dt.timedelta(days=1)
 HISTORICAL = ["2025-05-01", "2025-05-02", "2025-05-03"]
 

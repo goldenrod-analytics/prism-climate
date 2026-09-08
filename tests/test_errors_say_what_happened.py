@@ -26,6 +26,7 @@ from prism_climate._errors import (
     ProvisionalCutoffUnavailable,
 )
 
+from ._clock import utc_today
 from .test_init import AREA, FakeFetcher
 
 
@@ -52,7 +53,7 @@ def test_asking_a_destination_for_a_variable_it_does_not_hold(tmp_path) -> None:
 def test_asking_only_for_dates_that_are_not_out_yet(tmp_path) -> None:
     """Not a missing grid — a request that cannot be satisfied yet. Re-running
     once PRISM publishes is the fix, and the message says so."""
-    future = (dt.date.today() + dt.timedelta(days=5)).isoformat()
+    future = (utc_today() + dt.timedelta(days=5)).isoformat()
 
     class Published(FakeFetcher):
         def grid(self, *, ftp_url: str, mirror_url: str):
@@ -61,7 +62,7 @@ def test_asking_only_for_dates_that_are_not_out_yet(tmp_path) -> None:
         def metadata(self, url: str) -> str:
             parts = url.split("/releaseDate/")[1].split("/")
             end = parts[4] if len(parts) > 4 else parts[3]
-            newest = (dt.date.today() - dt.timedelta(days=1)).strftime("%Y%m%d")
+            newest = (utc_today() - dt.timedelta(days=1)).strftime("%Y%m%d")
             if end > newest:
                 return (
                     f"Invalid date: {end}"
