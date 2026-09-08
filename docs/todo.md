@@ -214,17 +214,30 @@ principle rather than on timing.
    never help. Grids that cannot be preallocated together — different extents, from different
    `buffer` values in one destination — fall back to the old join and return the same cube.
 
-   **Still open, and this is the rest of the item.** Reading nine cells out of a national archive
-   still decodes every grid, because `extract_points` builds the whole cube before it samples. Two
-   pieces are still to do, in this order:
+   **Also done 2026-09-08 — a point series costs one grid, not the archive.** This is the piece the
+   private `_decode_entry` workaround was standing in for, and it is now what the library does:
+   `extract_points` decodes one stored grid, samples the cells, keeps the row of numbers, and drops
+   the grid before opening the next. Sampling and joining commute, so the answer is the one a
+   joined cube would have given, asserted outright rather than argued.
 
-   - **Stream the point extraction.** Decode one grid, sample the cells, keep the numbers, drop the
-     grid. That makes reading a few cells cost one grid instead of the archive, at any length, and
-     it is the thing the private `_decode_entry` workaround was standing in for.
-   - **`dates=`/`start=`/`end=` on the read methods**, so a caller can ask for a slice, with a
-     `dates()` listing so they can see what a destination holds without going through
-     `release_info`. Undecided when this is built: whether asking for a date the destination does
-     not hold raises, returns the intersection, or warns.
+   Measured across 10, 20 and 40 dates, the peak moved 1.81 to 2.07 MB while the archive went 4.9
+   to 19.6 MB — a constant rather than a share of the archive. The constant is a few times one grid
+   because opening a stored grid holds the zip member's bytes, the masked read and the float32 cast
+   at once, which is the decoder's cost and not the loop's.
+
+   One thing had to be undone by hand and is worth knowing about anywhere else grids are walked in
+   a loop: sampling reads the CRS through `rioxarray`'s `.rio` accessor, xarray caches that
+   accessor on the array, and the two hold each other. A sampled grid therefore sits in a reference
+   cycle that `del` does not break, waiting on the cyclic collector — which runs on counts of
+   Python objects, and a grid barely moves that count because its pixels are one buffer. Left
+   alone, the loop retained about twelve grids instead of one.
+
+   **Still open, and this is the rest of the item.** A `dates=`/`start=`/`end=` filter on the read
+   methods so a caller can ask for a slice, with a `dates()` listing so they can see what a
+   destination holds without going through `release_info` — which does answer the question today,
+   but is named for release metadata and returns five fields when you want one list. Undecided
+   until it is built: whether asking for a date the destination does not hold raises, returns the
+   intersection, or warns.
 
 9. **A destination cannot be read at all if the metadata service was down for part of its range.**
    Found 2026-09-08 while writing the tests for item 8; not caused by that work, and older than it.

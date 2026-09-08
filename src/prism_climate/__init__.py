@@ -69,7 +69,13 @@ from ._fetch import (
     fetch_mirror,
 )
 from ._fetch import parse_release_records as _parse_release_records
-from ._normalize import _token_to_datetime64, assemble_cube, to_dataarray, to_dataset
+from ._normalize import (
+    _token_to_datetime64,
+    assemble_cube,
+    stack_time,
+    to_dataarray,
+    to_dataset,
+)
 from ._package import parse_package
 from ._store import GridKey, IntegrityIssue, Store, is_provisional, is_stale
 from ._subset import bbox_of, crop_bbox, extract_points, mask_geometry
@@ -586,10 +592,23 @@ class Destination:
         One point returns ``(time,)``; several return ``(time, point)`` — the shapes the data
         contract specifies (§3). ``element`` is required: a destination may hold several variables,
         so the point series must say which one.
+
+        **Costs one grid, not the destination.** Each stored grid is decoded, sampled, and dropped
+        before the next is opened, so what survives a date is a row of floats rather than a raster
+        and the peak does not grow with how many dates are stored. Building the whole cube first
+        and sampling that would give the same answer — sampling and joining commute — for the price
+        of the entire archive, which is what a long national archive is read for a few cells out of
+        (docs/todo.md, "a large destination cannot be read without loading all of it").
         """
-        da = self._load_element(element)
+        keys = self._element_keys(element)
         single = len(list(points)) == 1
-        return extract_points(da, points, ids=ids, crs=crs, single=single)
+        series: list[xr.DataArray] = []
+        for key in keys:
+            grid = self._decode_entry(key)
+            series.append(extract_points(grid, points, ids=ids, crs=crs, single=single))
+            _release(grid)
+            del grid
+        return stack_time(series)
 
     def release_info(self, *, element: str | None = None) -> list[ReleaseInfo]:
         """The stored version metadata for the grids you hold — from the manifest, **no network**.
@@ -921,11 +940,19 @@ class Destination:
             keep_station_list=keep_station_list,
         )
 
-    def _load_element(self, element: str) -> xr.DataArray:
-        # Sorted by the date each token parses to, not by the token itself, so the grids arrive in
-        # time order and the cube never has to be sorted after it is built — sorting a cube copies
-        # it whole. Sorting by raw token also gets a destination holding both monthly and daily
-        # grids wrong, because a shorter token sorts before a longer one that starts the same way.
+    def _element_keys(self, element: str) -> list[GridKey]:
+        """The stored keys for one variable, in time order, with the refusals every read shares.
+
+        Both read paths start here, so neither depends on the other for its guards. They used to:
+        a point series reached these two refusals only because it was built out of the whole cube,
+        and stopped doing that when the extraction began streaming.
+
+        Sorted by the date each token parses to rather than by the token itself, so the grids
+        arrive in time order and a cube never has to be sorted after it is built — sorting a cube
+        copies it whole. Sorting by raw token also gets a destination holding both monthly and
+        daily grids wrong, because a shorter token sorts before a longer one that starts the same
+        way.
+        """
         keys = sorted(
             (k for k in self._store.keys() if k[0] == element),
             key=lambda k: (_token_to_datetime64(k[3]), k[3]),
@@ -942,6 +969,10 @@ class Destination:
                 f"stored {element!r} grids span more than one resolution ({sorted(resolutions)}); "
                 "they cannot be stacked into one cube — keep one resolution per destination"
             )
+        return keys
+
+    def _load_element(self, element: str) -> xr.DataArray:
+        keys = self._element_keys(element)
         # A generator, not a list: the assembly folds each grid into the result and drops it, so
         # a destination costs the cube it returns rather than the cube plus every grid in it.
         return assemble_cube((self._decode_entry(k) for k in keys), count=len(keys))
@@ -1039,6 +1070,24 @@ class Destination:
 
 
 # --- module helpers -------------------------------------------------------------------------
+
+
+def _release(da: xr.DataArray) -> None:
+    """Let go of a grid the moment the last name for it does, rather than eventually.
+
+    Sampling a grid reads its CRS through ``rioxarray``'s ``.rio`` accessor, and ``xarray`` caches
+    an accessor on the array it was used on. The accessor holds the array, and the array holds the
+    accessor, so a grid that has been sampled sits in a reference cycle: ``del`` does not free it,
+    and it waits for the cyclic collector. That collector runs on counts of Python objects, which a
+    grid barely moves — its pixels are one numpy buffer — so a loop over a long date range can
+    retain most of the range before anything triggers a pass. Measured on a 20-date destination,
+    the peak sat at about twelve grids rather than one.
+
+    Clearing the cache breaks the cycle, so the grid goes when its name does. ``_cache`` is
+    xarray's own attribute and is not part of its public interface, hence the guard: if a future
+    version drops it, the extraction is a little slower to give memory back and stays correct.
+    """
+    getattr(da, "_cache", {}).clear()
 
 
 def _metadata(fetcher: _Fetcher, url: str) -> str:
