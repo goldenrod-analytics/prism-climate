@@ -116,9 +116,22 @@ def test_all_provenance_attrs_stamped() -> None:
     assert a["prism_provisional_cutoff"] == "2026-01-31"
     assert a["prism_dataset_type"] == "an91/r2112"  # verbatim compound token
     assert a["prism_day_definition"] == "24h ending 1200Z on the labeled date"
+    assert a["day_definition"] == "24h ending 1200Z on the labeled date"
     assert a["content_sha256"] == "a" * 64
     assert a["fetch_datetime"].startswith("2026-05-02T12:00:00")
     assert a["prism_climate_version"]
+
+
+def test_normals_stamp_both_day_definition_names() -> None:
+    """A normal takes the other branch through `to_dataarray` — different version fields,
+    same day definition — so the neutral name needs its own check here rather than riding
+    on the time-series test."""
+    zipped = build_normals_zip(element="tmin")
+    pkg = parse_package(zipped.content, filename=zipped.filename)
+    da = to_dataarray(pkg, fetch_datetime=FETCH_DT, content_sha256="b" * 64)
+
+    assert da.attrs["day_definition"] == "24h ending 1200Z on the labeled date"
+    assert da.attrs["day_definition"] == da.attrs["prism_day_definition"]
 
 
 def test_resolution_from_4km_token() -> None:
@@ -210,6 +223,8 @@ def test_to_dataset_partitions_shared_and_per_variable_attrs() -> None:
     assert ds.attrs["prism_region"] == "us"
     assert ds.attrs["prism_resolution"] == "800m"
     assert ds.attrs["prism_day_definition"] == "24h ending 1200Z on the labeled date"
+    assert ds.attrs["day_definition"] == "24h ending 1200Z on the labeled date"
+    assert "day_definition" not in ds["tmin"].attrs  # lifted, not left on both
     assert "units" not in ds.attrs  # units differ per variable, so not a Dataset-level attr
 
 
@@ -255,7 +270,13 @@ def test_invariant_provenance_stays_an_attribute() -> None:
     be noise."""
     cube = stack_time([_decode(date="20250501"), _decode(date="20250508")])
 
-    for name in ("prism_element", "units", "prism_region", "prism_day_definition"):
+    for name in (
+        "prism_element",
+        "units",
+        "prism_region",
+        "prism_day_definition",
+        "day_definition",
+    ):
         assert name in cube.attrs, name
         assert name not in cube.coords, name
 

@@ -5,7 +5,10 @@ The probe established that a PRISM grid dated D is the 24 hours ending 1200Z on 
 already daily — it only records it. So this is a small format/provenance check on the decode path,
 not a check of any windowing logic:
 
-  1. A decoded grid stamps ``prism_day_definition == "24h ending 1200Z on the labeled date"``.
+  1. A decoded grid stamps the day definition ``"24h ending 1200Z on the labeled date"``
+     under both names it is published as: ``prism_day_definition`` and the neutral
+     ``day_definition``, which a consumer reading temperatures from more than one source
+     can read without a PRISM-shaped name in its own contract.
   2. It preserves PRISM's own date label — the ``time`` coordinate equals the requested date, with
      no silent shift to "correct" the one-day offset.
   3. A grid decoded without a day-definition raises, rather than shipping without it.
@@ -40,6 +43,19 @@ def _decode(date: str):
 def test_output_stamps_day_definition() -> None:
     da = _decode("20250501")
     assert da.attrs["prism_day_definition"] == DAY_DEFINITION
+
+
+def test_output_stamps_the_neutral_name_alongside_the_prefixed_one() -> None:
+    """Both names, same value, on the same array.
+
+    The prefixed name is the older one and nothing is asked to stop reading it. The neutral
+    one exists so a consumer that takes temperatures from more than one source can read the
+    day definition without writing a PRISM-shaped attribute name into its own contract.
+    """
+    da = _decode("20250501")
+
+    assert da.attrs["day_definition"] == DAY_DEFINITION
+    assert da.attrs["day_definition"] == da.attrs["prism_day_definition"]
 
 
 def test_output_preserves_prism_date_label() -> None:

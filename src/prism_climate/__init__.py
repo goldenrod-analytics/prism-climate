@@ -1078,7 +1078,7 @@ def _as_date_token(value: DateInput) -> str:
 
     A ``date`` is a label, which is what a PRISM date is: the grid tagged
     ``20260415`` covers the 24 hours *ending* 12Z on the 15th, as
-    ``prism_day_definition`` records. In New Mexico that window runs from about
+    ``day_definition`` records. In New Mexico that window runs from about
     6am on the 14th to 6am on the 15th local, so PRISM's "15 April" is mostly
     the local 14th.
 
@@ -1096,7 +1096,7 @@ def _as_date_token(value: DateInput) -> str:
         raise TypeError(
             f"a PRISM date is a label, not an instant: {value!r} is a datetime. "
             f"A grid tagged 20260415 covers the 24h ending 1200Z on the 15th "
-            f"(see prism_day_definition), so converting an instant would pick a "
+            f"(see the day_definition attribute), so converting an instant would pick a "
             f"day silently. Pass a datetime.date or a 'YYYYMMDD' string."
         )
     if isinstance(value, _date):

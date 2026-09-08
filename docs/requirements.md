@@ -315,7 +315,8 @@ carries enough to diagnose both:
 | `prism_grid_count` | update number 1–8 **from the web service** (not the package's `PRISM_DATASET_RELEASE_NUMBER`, which is a different counter that drifts on old vintages — §2). In practice the library reads it from the `releaseDate` response, which carries the grid count as a field, so a single call gets both the release date and the count; the `gridCount` endpoint returns the identical number (§2). The library keeps PRISM's own term `grid_count` rather than renaming it to `version`, so a user can follow PRISM's docs; the docstring carries the 1–8 gloss. |
 | `prism_provisional_cutoff` | the stable/provisional boundary date used to classify this grid (§2) — the newest data date already stable when it was fetched. Stored so a `provisional` flag stays re-evaluable: without it, a stored flag can't later be told apart from "the cutoff simply hadn't reached this date yet." |
 | `prism_dataset_type` | the `PRISM_DATASET_TYPE` token from `.info.txt`, stored **verbatim** (e.g. `"an91/r2112"`) — a compound identifier, not an `AN`/`LT` flag (§2). Derive AN-vs-LT from its prefix if needed. |
-| `prism_day_definition` | `"24h ending 1200Z on the labeled date"` — verified 2026-08-27 (probes/findings.md §1) |
+| `day_definition` | `"24h ending 1200Z on the labeled date"` — verified 2026-08-27 (probes/findings.md §1). **The name a consumer should read.** It carries no source prefix, so a consumer that takes temperatures from more than one source does not have to name PRISM in its own contract. |
+| `prism_day_definition` | the same value under the older, prefixed name. Kept, and not deprecated: removing it would break callers for nothing. Both come from one constant, so they cannot disagree. |
 | `fetch_datetime` | UTC, when the client retrieved it |
 | `content_sha256` | hash of the `.tif` as downloaded |
 | `prism_climate_version` | package version |
@@ -338,8 +339,8 @@ invariant attributes stay put:
   `prism_release_date`, `prism_grid_count`, `prism_provisional_cutoff`, `prism_dataset_type`,
   `content_sha256`, `fetch_datetime` — become **coordinates indexed along `time`** (one value per
   date), read as `cube["prism_release_date"]` and kept aligned under `.sel(time=…)`. The invariant
-  attributes — `units`, `prism_element`, `prism_region`, `prism_resolution`, `prism_day_definition`,
-  `prism_climate_version` — stay scalar attributes.
+  attributes — `units`, `prism_element`, `prism_region`, `prism_resolution`, `day_definition`,
+  `prism_day_definition`, `prism_climate_version` — stay scalar attributes.
 - **Several variables** (a `Dataset`) → the same per-date coordinates, **prefixed with the variable
   name** (`tmin_prism_release_date`, `tmax_prism_grid_count`, …), because a `Dataset` shares one
   coordinate namespace and two variables' per-date values differ. Per-variable facts (`units`,
@@ -372,11 +373,26 @@ tmin/tmax it's given. So PRISM's 12Z day definition — now established (the ver
 
 **The core, and what merely travels.** *(2026-09-02.)* Two of the attributes above are the
 core a consumer must *read* in order to interpret the numbers at all: `units`, because a
-degree-day sum computed on °F is a different number, and `prism_day_definition`, because a sum
+degree-day sum computed on °F is a different number, and the day definition, because a sum
 accumulated under a 12Z-ending day and one accumulated under local midnight are different
 numbers with nothing in the array to distinguish them. The time axis is the third, and is
 structural rather than an attribute. `to_dataarray` raises rather than ship an array without
 them, and `_normalize.CONTRACT_CORE` is the single list.
+
+**The day definition is stamped under two names.** *(2026-09-08.)* The 2026-09-02 decision left
+the names alone and said so: `prism_day_definition` was in the core by function while carrying a
+`prism_` prefix by name. That is now only half true, because the neutral `day_definition` is
+stamped beside it and both are required.
+
+The prefix was the problem. A consumer reading only the prefixed name is writing source-specific
+code, and a consumer that takes temperature from more than one source cannot do that without
+making every other source a special case — so `gddkit` had been reading either name and carrying
+a fallback for arrays that stamped only the prefixed one. A fetch on 2026-09-07 confirmed the
+fallback fired on every real array. Stamping both costs one line here and deletes that branch
+there.
+
+Nothing is removed. `prism_day_definition` stays and is not deprecated; both values come from one
+constant, so they cannot drift apart.
 
 Everything else is **source-specific provenance**: it travels with the data and a consumer
 carries it into its own output, but never interprets it. The split matters because `gddkit` is
