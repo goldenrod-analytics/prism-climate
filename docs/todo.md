@@ -144,6 +144,32 @@ tracked in the build sequence (§11), not here.
 
    A sentence under "The mental model" would have prevented that.
 
+7. **Offer a way to keep the national grid without inventing a bounding box.** Companion to item 6:
+   that one asks for the cost model to be documented, this one asks for the archive-building case
+   to be a first-class call rather than a trick.
+
+   **It is reachable today, but only by knowing something you should not have to.** `geometry` is
+   required, so building a national archive means passing a box that covers the country — a caller
+   has to look up roughly `(-125.1, 24.0, -66.4, 50.0)` and hope it is outside PRISM's extent on
+   every side. Getting it slightly wrong silently trims the archive at an edge, and the failure
+   surfaces later as a missing cell in some other analysis rather than as an error at fetch time.
+
+   **And the clip still runs.** Every grid is passed through `crop_bbox` to a box that removes
+   nothing. About 1.4 s of each grid's 2.4 s is local work — unzip, decode, crop, write, manifest —
+   so a clip that cannot remove anything is measurable waste repeated once per grid, and an archive
+   job is thousands of grids.
+
+   Something like `geometry=None` meaning "keep the grid as served", or a named constant for the
+   national extent, would say the intent in the call. The shape is the maintainer's to choose; what
+   the consumer needs is a way to ask for the whole grid that does not depend on the caller knowing
+   the extent.
+
+   **Why anyone wants this.** The archive, not the analysis. Downloads cost per date and not per
+   area (item 6), so one national archive over a date range serves every location in it forever,
+   while a cropped destination serves exactly the area chosen on the first fetch and nothing else.
+   A consumer here has fetched roughly 5,500 national grids across several sessions and needed a
+   different set of cells almost every time.
+
 ---
 
 ## Deferred to a later release (post-0.1, in scope eventually)
