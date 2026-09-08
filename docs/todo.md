@@ -170,6 +170,34 @@ tracked in the build sequence (§11), not here.
    A consumer here has fetched roughly 5,500 national grids across several sessions and needed a
    different set of cells almost every time.
 
+8. **A large destination cannot be read without loading all of it.** The other half of item 7:
+   that one asks for a way to *build* a national archive, this one is what happens when you then
+   try to read one.
+
+   `to_dataarray` calls `_load_element`, which decodes every stored grid for that element and
+   stacks them. There is no public way to read one date, or a date range, or a point series,
+   without that happening first — `extract_points` and `to_dataset` both go through it.
+
+   **Measured 8 September 2026.** A destination holding 2,339 dates of two elements at continental
+   extent is about 8 GB on disk. Reading nine cells out of it wants roughly **16 GB of memory**,
+   because both elements are decoded and stacked before anything is selected. A consumer here
+   needed thirty-four cells and had to reach for `Destination._decode_entry` — private — decoding
+   one grid at a time and discarding it, which held memory flat at one grid and took 5.5 minutes.
+
+   **The workaround is not one a consumer should be using**, which is the reason this is filed
+   rather than shrugged at. Reaching into a private method is fine in a one-off extraction script
+   and is not fine in library code or a test, so the capability effectively does not exist for
+   anyone who cannot write throwaway code against internals.
+
+   The shape is yours. A `dates=` argument on `to_dataarray`, lazy decoding behind dask, or an
+   iterator over stored grids would each solve it. What a consumer needs is any way to read a slice
+   of a large destination whose cost is the slice rather than the archive.
+
+   **Why it matters more once item 7 lands.** The point of a national archive is that it is large
+   and long-lived and gets read many times for small pieces. A library that can write one but only
+   read it whole makes the archive pattern it is being asked to support unusable at the size that
+   makes it worth having.
+
 ---
 
 ## Deferred to a later release (post-0.1, in scope eventually)
