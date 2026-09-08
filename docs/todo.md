@@ -110,6 +110,40 @@ tracked in the build sequence (§11), not here.
 A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
 tracked in the build sequence (§11), not here.
 
+5. **Stamp the neutral `day_definition` alongside `prism_day_definition`.** Raised 2026-09-07 by
+   the `gddkit` side, which reads either name.
+
+   **The bridge is load-bearing today, and that was measured rather than assumed.** `gddkit`'s
+   `_labeled.py` accepts both names and its own comment calls the fallback temporary — to be
+   deleted once a release stamping the neutral name is the oldest one it supports. Running a real
+   4 km fetch through it on 7 September 2026 showed the input carrying
+   `prism_day_definition: "24h ending 1200Z on the labeled date"` and no neutral name, so the
+   fallback fires on every real array. Deleting it now would break every consumer.
+
+   **Why the neutral name matters to the consumer.** Reading only the prefixed name would be
+   source-specific code, which `gddkit`'s non-goals exclude permanently: it takes temperatures from
+   anywhere, and a PRISM-shaped attribute name in its contract would make a second source a special
+   case. Stamping both costs one line here and removes a permanent branch there.
+
+   Nothing is asked to be removed. The prefixed name is in the §3 core by function while carrying a
+   `prism_` prefix by name, and both can travel together.
+
+6. **Say in the getting-started guide that a larger area costs disk, not download.** The guide
+   already says each fetch "pulls a whole CONUS grid and crops it to your area as it lands". The
+   consequence is not drawn, and it is the opposite of what a reader expects: **the area is free.**
+
+   Measured on 7 September 2026, fetching at continental extent: **2.38 s and 1.77 MB per national
+   grid**, against 2.4 s per grid measured earlier for a nine-cell crop. Cropping saves disk and no
+   time at all.
+
+   That changes how a caller should plan. Fetching one destination covering every location they
+   might ever want costs the same downloads as one cell — only more disk — whereas discovering this
+   late means re-downloading, because the area is fixed on the first fetch and a different area is
+   a different destination. A consumer here spent 27 minutes fetching 150 days for nine cells, then
+   needed six sites in four other states for the same dates and had to fetch them again.
+
+   A sentence under "The mental model" would have prevented that.
+
 ---
 
 ## Deferred to a later release (post-0.1, in scope eventually)
@@ -127,8 +161,32 @@ Each records *why* and *what it waits on*, so a deferral is never a bare mention
 | int16 grid storage | ~halves a multi-decade archive; irrelevant for a few days | a probe of PRISM's COG compression; opt-in only, never a default |
 | Internal chunking / overviews | faster local clips if PRISM's COGs aren't internally tiled | a probe of the COG layout |
 | Direct shapefile (`.shp`) reading | shapely, GeoJSON paths, and geopandas duck-typing already cover geometry input | `pyogrio` as an optional extra, only if asked |
-| Async / concurrent fetching | sync matches the serial, paced fetch discipline; parallelism is deliberately discouraged | a real concurrency need — *not* resume, which is already in 0.1 (F2, §6) |
+| Async / concurrent fetching | sync matches the serial, paced fetch discipline; parallelism is deliberately discouraged | a real concurrency need — *not* resume, which is already in 0.1 (F2, §6). **One has now appeared, with measurements — see the note below this table.** |
 | Repair version metadata for already-stored grids | when the release-date/grid-count service is unavailable at fetch time, 0.1 stores the grid, warns loudly, and leaves the version fields (release date, grid count, provisional cutoff) absent. A re-run skips a grid that is already on disk, so it never backfills that metadata — unlike a *missing* grid, which resumable fetch does re-fetch (F2). Filling it in today means `fetch(replace=True)`, which needlessly re-downloads the grid | a manifest-only repair pass that re-queries the metadata service for stored grids whose version fields are absent and updates the manifest with no re-download — most of the query work already exists in `check_updates` |
+
+### The concurrency deferral now has the need it was waiting on
+
+Recorded 2026-09-07 by the `gddkit` side, which fetched about 2,500 daily grids in a day and will
+need roughly 3,000 more. **The evidence, not a request** — the deferral says it waits on a real
+need, and this is what one looks like.
+
+**The link is not the constraint, and neither is bandwidth.** Timed over 320 dates at continental
+extent, one date (two elements) takes 4.8 s, so **2.38 s per national grid**. A raw `curl` of one
+PRISM file, run *concurrently with the fetch*, completed in **1.05 s at 2.4 MB/s** — full speed,
+which means the fetch was nowhere near saturating anything. Effective throughput through the
+library is **0.76 MB/s**.
+
+So roughly **1 second of each grid is network and 1.4 seconds is local work** — unzip, decode the
+BIL, crop, write, update the manifest. The two costs are near-equal and overlap perfectly: while
+one grid is being decoded, the next could be downloading. Two to four concurrent fetches should
+approach a 2–4× speedup, which turns a four-hour archive job into something over an hour.
+
+Switching a machine from wifi to wired ethernet mid-fetch changed the median from 4.82 s to 5.04 s
+per date — noise, and confirmation that the local link was never the bottleneck.
+
+**Two constraints on whatever is built.** It belongs here rather than in a consumer working around
+the API. And PRISM is a public service run by a university: a handful of concurrent connections is
+neighbourly, dozens is not, so the default should be conservative and the ceiling documented.
 
 Not on this list on purpose: **resumable fetches** are already in 0.1 (F2, §6 — a re-run skips what's
 already stored and continues from the first missing date); the **FTP transport** is resolved (see
