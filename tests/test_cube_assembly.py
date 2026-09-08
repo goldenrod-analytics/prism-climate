@@ -32,6 +32,7 @@ import xarray.testing as xrt
 from shapely.geometry import box, mapping
 
 import prism_climate as pc
+from prism_climate._errors import ProvenanceWarning
 from prism_climate._normalize import stack_time, to_dataset
 from prism_climate._package import parse_package
 from prism_climate._store import Store
@@ -254,21 +255,19 @@ def test_grids_of_different_extents_still_read(tmp_path) -> None:
     xrt.assert_identical(dest.to_dataarray("tmin"), _joined(dest, "tmin"))
 
 
-def test_only_some_grids_carrying_release_metadata_fails_the_way_it_already_did(tmp_path) -> None:
+def test_only_some_grids_carrying_release_metadata_reads_on_both_paths(tmp_path) -> None:
     """A metadata outage part-way through a range, where the grids end up disagreeing
     about which provenance fields they carry.
 
-    **This destination cannot be read today**, and that is a separate bug from the one
-    this file is about. A fetch that cannot reach PRISM's metadata service stores the
-    grid and leaves the version fields absent, deliberately and with a warning; a later
-    fetch into the same destination while the service is up stores them. Reading the
-    result then raises out of xarray's internals -- "coordinate 'prism_release_date'
-    not present in all datasets" -- which names nothing a caller can act on.
+    This destination could not be read at all when the preallocated assembly landed, and
+    the test here pinned that: the fix was a contract question rather than a memory one,
+    so papering over it during a performance change would have been the wrong place to
+    decide it. It has since been decided — a field that is not on every grid is left off
+    the cube with a warning, and `test_patchy_provenance.py` covers the behaviour.
 
-    Preallocation could paper over it, and deliberately does not: what a missing
-    release date should look like in a coordinate is a contract question, not a memory
-    one. So this pins that the new assembly fails exactly where the old one failed,
-    rather than silently returning a cube whose provenance is invented.
+    What stays here is the part this file is responsible for: the shape is what sends a
+    read down the fallback join rather than the preallocated path, so the two must agree
+    about it.
     """
     store = Store.create(
         tmp_path / "dest", region="us", resolution="800m", geometry=mapping(_area(4))
@@ -277,7 +276,10 @@ def test_only_some_grids_carrying_release_metadata_fails_the_way_it_already_did(
     _write(store, "20240502", index=1, release_date=None, grid_count=None, provisional_cutoff=None)
     dest = pc.open(tmp_path / "dest")
 
-    with pytest.raises(ValueError, match="prism_release_date"):
-        dest.to_dataarray("tmin")
-    with pytest.raises(ValueError, match="prism_release_date"):
-        _joined(dest, "tmin")
+    with pytest.warns(ProvenanceWarning):
+        assembled = dest.to_dataarray("tmin")
+    with pytest.warns(ProvenanceWarning):
+        joined = _joined(dest, "tmin")
+
+    xrt.assert_identical(assembled, joined)
+    assert assembled.sizes["time"] == 2

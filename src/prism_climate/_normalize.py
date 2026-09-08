@@ -15,6 +15,7 @@ resolution, day definition, package version) stay attributes.
 from __future__ import annotations
 
 import re
+import warnings
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError
@@ -26,7 +27,12 @@ import rioxarray  # noqa: F401  (registers the .rio accessor)
 import xarray as xr
 from rasterio.io import MemoryFile
 
-from ._errors import PrismClimateError, UnknownElement, UnknownResolution
+from ._errors import (
+    PrismClimateError,
+    ProvenanceWarning,
+    UnknownElement,
+    UnknownResolution,
+)
 from ._package import GridPackage
 
 DAY_DEFINITION = "24h ending 1200Z on the labeled date"
@@ -167,23 +173,82 @@ def stack_time(grids: Sequence[xr.DataArray]) -> xr.DataArray:
     if not grids:
         raise ValueError("stack_time needs at least one grid")
 
+    shared = _provenance_every_grid_carries(grids)
     prepared = []
     for da in grids:
         # A shallow copy: the container is new, so assigning coordinates and attributes below
         # cannot reach the caller's array, but the pixels are shared rather than duplicated.
         # `copy()` defaults to deep in xarray, which meant every grid was held twice.
         da = da.copy(deep=False)
-        coords = {
-            name: ("time", np.asarray([da.attrs[name]]))
-            for name in _PER_DATE_ATTRS
-            if name in da.attrs
-        }
+        coords = {name: ("time", np.asarray([da.attrs[name]])) for name in shared}
         da = da.assign_coords(coords)
+        # Every per-date field comes off the attributes, including one that was dropped above.
+        # Leaving a dropped one there would be worse than the error this replaces: the cube would
+        # carry one grid's release date as a single value describing every date, which is the
+        # collision promoting these fields to a coordinate exists to prevent.
         da.attrs = {k: v for k, v in da.attrs.items() if k not in _PER_DATE_ATTRS}
         prepared.append(da)
 
     cube = xr.concat(prepared, dim="time", combine_attrs="override")
     return cube.sortby("time")
+
+
+def _provenance_every_grid_carries(grids: Sequence[xr.DataArray]) -> tuple[str, ...]:
+    """The per-date fields present on *all* the grids, warning about any that are not.
+
+    A fetch that cannot reach PRISM's metadata service stores the grid and leaves the version
+    fields absent — deliberate, and the contract says these fields may be absent. A later fetch
+    while the service is up stores them, and the destination then holds grids that disagree.
+
+    Such a cube used to be unreadable: ``xr.concat`` refuses a coordinate that is not on every
+    member, so the read failed with a message naming nothing a caller could act on, and none of the
+    destination came back — not even the dates that were fine.
+
+    A field that is not on every grid is left off instead. That is the contract's rule applied one
+    level up: where the cube cannot say a field for every date, it does not claim it for any. The
+    per-grid values stay in the manifest and ``Destination.release_info`` still reports them, so
+    nothing is lost — it is only not on the array.
+    """
+    per_grid = [{name for name in _PER_DATE_ATTRS if name in da.attrs} for da in grids]
+    everywhere = set.intersection(*per_grid) if per_grid else set()
+    somewhere = set.union(*per_grid) if per_grid else set()
+
+    # Grouped by which dates are missing them, so the three version fields — which a fetch always
+    # records or omits together — are one warning rather than three saying the same thing.
+    groups: dict[tuple[str, ...], list[str]] = {}
+    for name in sorted(somewhere - everywhere):
+        without = tuple(
+            _date_label(da)
+            for da, present in zip(grids, per_grid, strict=True)
+            if name not in present
+        )
+        groups.setdefault(without, []).append(name)
+
+    for without, names in groups.items():
+        warnings.warn(
+            f"{', '.join(names)} {'is' if len(names) == 1 else 'are'} missing from "
+            f"{len(without)} of {len(grids)} grids ({_first_few(list(without))}), so "
+            f"{'it is' if len(names) == 1 else 'they are'} left off the whole cube rather than "
+            f"described for some dates and not others. What each grid stored is still in the "
+            f"manifest — Destination.release_info() reports it per grid. Re-fetch those dates with "
+            f"replace=True to put it back on the array.",
+            ProvenanceWarning,
+            stacklevel=4,
+        )
+    return tuple(name for name in _PER_DATE_ATTRS if name in everywhere)
+
+
+def _date_label(da: xr.DataArray) -> str:
+    """The grid's own date, as PRISM's token, for naming it in a message."""
+    return str(da["time"].values[0])[:10].replace("-", "")
+
+
+def _first_few(items: list[str], limit: int = 6) -> str:
+    """Name a handful and count the rest: a year of offline fetches is 365 dates, and a message
+    nobody reads to the end says nothing."""
+    if len(items) <= limit:
+        return ", ".join(items)
+    return f"{', '.join(items[:limit])} and {len(items) - limit} more"
 
 
 def assemble_cube(grids: Iterable[xr.DataArray], *, count: int) -> xr.DataArray:

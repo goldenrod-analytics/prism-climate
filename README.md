@@ -136,7 +136,10 @@ written contract is their only coupling, and it is reproduced identically in bot
 - **A version attribute may be absent, never a silent `None`.** If PRISM's metadata service is
   unreachable at fetch time, the grid is still delivered but `prism_release_date` /
   `prism_grid_count` / `prism_provisional_cutoff` are omitted (with a loud warning). Treat these three
-  as *may be absent*.
+  as *may be absent*. The same holds for a **cube** whose grids disagree, because the service was
+  reachable for some dates and not others: the field is left off the whole cube rather than
+  described for some dates and not others, again with a loud warning. `release_info()` still
+  reports the stored value for each grid.
 
 - **A generic core, and provenance that travels.** Two of the attributes above are the core a
   consumer must *read* to interpret the numbers: **`units`**, because a degree-day sum computed

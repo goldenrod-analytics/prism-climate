@@ -265,7 +265,7 @@ principle rather than on timing.
    that says so, because `dates()` shipped alongside. Strict was also the reversible choice:
    loosening later breaks nobody, tightening later breaks everyone who came to rely on the silence.
 
-9. **A destination cannot be read at all if the metadata service was down for part of its range.**
+9. **Fixed 2026-09-08 — a destination reads even if the metadata service was down for part of its range.**
    Found 2026-09-08 while writing the tests for item 8; not caused by that work, and older than it.
 
    A fetch that cannot reach PRISM's metadata service stores the grid and leaves the version fields
@@ -276,14 +276,27 @@ principle rather than on timing.
    message names nothing a caller can act on, and there is no way to read the destination at all —
    not even the dates that are fine.
 
-   It is pinned as current behaviour in `tests/test_cube_assembly.py` rather than papered over,
-   because the fix is a contract question and not a memory one: what a missing release date should
-   look like in a `time` coordinate whose other entries are dates. Filling with `None` gives an
-   object-dtype coordinate a consumer has to handle; refusing keeps the strictness but should at
-   least say what is wrong and which dates are involved.
+   **Fixed 2026-09-08 — a field that is not on every grid is left off the cube, with a warning.**
+   That is the contract's own rule one level up: these three fields may be absent, so where the cube
+   cannot say one for every date it does not claim it for any. The warning is a `ProvenanceWarning`
+   naming the dates that lack the field and pointing at `release_info`, which still reports the
+   stored value per grid — so nothing is lost, it is only not on the array, and a consumer's
+   existing handling for "this field is absent" is the handling for this too.
 
-   Related, and probably the same conversation: the deferred "repair version metadata for
-   already-stored grids" below, which exists because a re-run never backfills those fields.
+   The dropped field comes off the attributes as well as the coordinates. Leaving it in the
+   attributes would be worse than the error it replaced: the cube would carry one grid's release
+   date as a single value describing every date, which is the collision that promoting these fields
+   to a `time` coordinate exists to prevent.
+
+   Two alternatives, both rejected. Filling the gaps with `None` invents a per-date "unknown" the
+   contract does not have, and turns `prism_grid_count` from an integer coordinate into an object
+   one. Refusing with a better message keeps the strictness but leaves a caller holding a
+   destination whose temperature data is fine and unreadable because a release date is missing.
+
+   **What this does not do is put the metadata back.** That is the deferred "repair version metadata
+   for already-stored grids" below — a manifest-only pass that re-queries the service for stored
+   grids whose version fields are absent, with no re-download. Until it exists, `replace=True` on
+   those dates is the way to get the field back onto the array, and the warning says so.
 
 A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
 tracked in the build sequence (§11), not here.
