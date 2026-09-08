@@ -175,7 +175,7 @@ principle rather than on timing.
    A consumer here has fetched roughly 5,500 national grids across several sessions and needed a
    different set of cells almost every time.
 
-8. **A large destination cannot be read without loading all of it.** The other half of item 7:
+8. **Done 2026-09-08 — a large destination can be read a piece at a time.** The other half of item 7:
    that one asks for a way to *build* a national archive, this one is what happens when you then
    try to read one.
 
@@ -232,12 +232,23 @@ principle rather than on timing.
    Python objects, and a grid barely moves that count because its pixels are one buffer. Left
    alone, the loop retained about twelve grids instead of one.
 
-   **Still open, and this is the rest of the item.** A `dates=`/`start=`/`end=` filter on the read
-   methods so a caller can ask for a slice, with a `dates()` listing so they can see what a
-   destination holds without going through `release_info` — which does answer the question today,
-   but is named for release metadata and returns five fields when you want one list. Undecided
-   until it is built: whether asking for a date the destination does not hold raises, returns the
-   intersection, or warns.
+   **Done 2026-09-08, and that closes the item — a read can ask for part of a destination.**
+   `dates=`/`start=`/`end=` on `to_dataarray`, `to_dataset` and `extract_points` filter the stored
+   keys before any grid is opened, so reading a week out of five years costs a week. The date rules
+   are the ones a fetch already uses, so a date is written the same way on both sides and the
+   refusal to accept a list *and* a range comes from one place. Passing none of them reads the
+   whole destination, which is what every existing caller does.
+
+   `dates()` lists what a destination holds, as PRISM's own tokens, from the manifest.
+   `release_info()` already carried them but is named for release metadata and returns five fields
+   per grid where one list was wanted.
+
+   **The open question is answered: a date the destination does not hold raises `DateNotStored`**,
+   for a list and for a range alike. Returning the dates it has would hand back a wrong answer that
+   looks like a right one, and a sum accumulated over 149 days when 150 were asked for is quietly
+   short with nothing in the caller's code to show it. Asking for the intersection is now a line
+   that says so, because `dates()` shipped alongside. Strict was also the reversible choice:
+   loosening later breaks nobody, tightening later breaks everyone who came to rely on the silence.
 
 9. **A destination cannot be read at all if the metadata service was down for part of its range.**
    Found 2026-09-08 while writing the tests for item 8; not caused by that work, and older than it.

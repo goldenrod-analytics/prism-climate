@@ -633,6 +633,12 @@ da = grids.to_dataarray("tmin", mask="outside")                # NaN outside the
 da = grids.to_dataarray("tmin", geometry=lake, mask="inside")  # mask a hole out
 ds = grids.to_dataset(["tmin", "tmax"])                        # several variables → Dataset
 
+# Read part of a destination: only the dates asked for are opened. A date it does not hold
+# raises DateNotStored rather than being skipped — dates() says what is there.
+held = grids.dates(element="tmin")                             # PRISM tokens, from the manifest
+da   = grids.to_dataarray("tmin", dates=["20250522"])          # a list, or...
+da   = grids.to_dataarray("tmin", start="20250501", end="20250531")   # ...a contiguous range
+
 # F5 — point extraction: one or more points → (time, point), nearest cell, CRS handled
 series = grids.extract_points([abq, las], element="tmin", ids=["ABQ", "LAS"], crs="EPSG:4326")
 

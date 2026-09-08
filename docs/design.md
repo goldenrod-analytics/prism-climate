@@ -362,11 +362,15 @@ class Destination:
               replace: bool = False) -> "Destination": ...        # extend; geometry inherited
     def fetch_normals(self, *, element: str, timestep: str, period: str) -> "Destination": ...
 
-    def to_dataarray(self, element: str, *, geometry: GeometryInput | None = None,
+    def dates(self, *, element: str | None = None) -> list[str]: ...  # what it holds, no network
+    def to_dataarray(self, element: str, *, dates=None, start=None, end=None,
+                     geometry: GeometryInput | None = None,
                      mask: MaskMode = None) -> xr.DataArray: ...   # one variable
-    def to_dataset(self, elements: Sequence[str], *, geometry: GeometryInput | None = None,
+    def to_dataset(self, elements: Sequence[str], *, dates=None, start=None, end=None,
+                   geometry: GeometryInput | None = None,
                    mask: MaskMode = None) -> xr.Dataset: ...       # several variables
-    def extract_points(self, points: Sequence[PointInput], *, ids: Sequence[str] | None = None,
+    def extract_points(self, points: Sequence[PointInput], *, dates=None, start=None, end=None,
+                       ids: Sequence[str] | None = None,
                        crs: str = "EPSG:4326") -> xr.DataArray: ...            # (time, point)
 
     def release_info(self, *, element: str | None = None) -> list[ReleaseInfo]: ...  # from the manifest, no network
@@ -784,6 +788,28 @@ one shape now, not one per grid count.
   `CONTRACT_CORE`, and both are in `_SHARED_ATTRS` so a cube and a `Dataset` carry the pair the
   way a single grid does. `prism_day_definition` is kept and not deprecated — removing a name
   callers already read buys nothing.
+- **A read can ask for part of a destination, and refuses a date that is not there.**
+  *(2026-09-08.)* `dates=` / `start=` / `end=` on `to_dataarray`, `to_dataset` and
+  `extract_points` filter the stored keys inside `_element_keys`, before any grid is opened, so
+  reading a week out of a five-year destination costs a week. The rules are `_resolve_dates`, the
+  same helper a fetch uses, wrapped by `_optional_dates` so that passing nothing means the whole
+  destination — which is what every caller did before there was anything to pass, and why nothing
+  existing changes.
+
+  `Destination.dates()` lists what a destination holds, as PRISM's own tokens, from the manifest.
+  `release_info()` already carried the dates, but it is named for release metadata and returns five
+  fields per grid where one list was wanted. Without an element it unions every variable, since a
+  fetch stores each variable as its own download and one can land where another failed. An element
+  that is not there gives an empty list rather than raising: asking what is here is a question,
+  where reading it is a request.
+
+  **A date the destination does not hold raises `DateNotStored`**, for a list and for a range
+  alike. Two rules would be worse than either. The alternative — return the dates that are there —
+  hands back a wrong answer that looks like a right one, and a sum accumulated over 149 days when
+  150 were asked for is quietly short with nothing in the caller's code to show it. The escape
+  hatch is explicit and exists because `dates()` shipped alongside: filter your own list against it
+  and the intersection is what you asked for. Strict is also the reversible choice — loosening
+  later breaks nobody, tightening later breaks everyone who came to rely on the silence.
 - **A point series costs one grid, not the archive.** *(2026-09-08.)* `Destination.extract_points`
   used to build the whole cube and sample it, so pulling nine cells out of a national archive
   decoded gigabytes to hand back a few hundred numbers. It now decodes one grid, samples it, keeps

@@ -88,6 +88,25 @@ with units, CRS, and provenance already attached:
 da = nm.to_dataarray("tmin")
 ```
 
+Reading a long destination and only wanting part of it? Say so, and only those dates are opened:
+
+```python
+week  = nm.to_dataarray("tmin", start="2024-05-01", end="2024-05-07")
+picks = nm.to_dataarray("tmin", dates=["20240501", "20240515"])
+```
+
+`dates` or `start`/`end`, never both — the same rule as `fetch`. Leave all three out and you get
+the whole destination, which is what happens today.
+
+**A date the destination does not hold is an error, not a shorter answer.** Asking for 150 days and
+silently getting 149 is the kind of thing that shows up months later as a total that is slightly
+wrong. If you do want whatever is there, say that:
+
+```python
+held = set(nm.dates(element="tmin"))
+da = nm.to_dataarray("tmin", dates=[d for d in wanted if d in held])
+```
+
 ```text
 <xarray.DataArray 'tmin' (time: 1, y: 139, x: 147)> Size: 82kB
 array([[[...]]], shape=(1, 139, 147), dtype=float32)
@@ -166,6 +185,16 @@ gaps in the record that is a fault rather than data — and finding out after 16
 requests helps nobody. Scattered absences are still collected and reported together.
 
 ## What the destination holds, and checking it is still intact
+
+`dates()` lists the dates that are in there, as PRISM's own tokens:
+
+```python
+nm.dates(element="tmin")      # ['20240501', '20240502', ...]
+nm.dates()                    # the same, unioned across every variable stored
+```
+
+It reads the manifest, so it costs nothing and touches no network. The tokens are the form every
+date argument accepts, which is the point of it: you use this to decide what to ask for.
 
 The directory holds the cropped `.tif` for each grid plus every file PRISM shipped alongside
 it — the station roster, the FGDC metadata, the small GDAL sidecars — and one `manifest.json`.
