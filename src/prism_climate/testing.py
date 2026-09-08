@@ -37,6 +37,7 @@ is always exercised. Pass ``values=`` for numbers your own assertions depend on.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import zipfile
 from collections.abc import Sequence
@@ -50,7 +51,7 @@ import xarray as xr
 from affine import Affine
 
 from ._normalize import stack_time, to_dataarray
-from ._package import parse_package
+from ._package import GridPackage, parse_package
 
 __all__ = [
     "GridZip",
@@ -289,6 +290,17 @@ def _zip(members: dict[str, bytes]) -> bytes:
     return buffer.getvalue()
 
 
+def _fixture_hash(pkg: GridPackage) -> str:
+    """A stand-in for the hash a real fetch records: the grid bytes and the filename together.
+
+    The library itself hashes the ``.tif`` alone, and hashing only that here would collide — the
+    synthetic raster is the same array every time, so neither the element nor the date reaches it.
+    They live in the filename. Hashing both gives a value that varies on everything a real fetch
+    varies on, and stays the same across runs so a test can pin it.
+    """
+    return hashlib.sha256(pkg.filename.encode() + pkg.tif).hexdigest()
+
+
 def build_dataarray(
     *,
     element: str = "tmin",
@@ -310,18 +322,25 @@ def build_dataarray(
     library puts it — as coordinates on the ``time`` axis, for one date as for many — and the
     invariant facts stay attributes.
 
-    Each date gets its own grid, so ``content_sha256`` differs per date unless you pin it.
+    ``content_sha256`` is taken from the package the builder just made, so it differs by element,
+    by date, and by any ``values`` you pass — the same things that make a real fetch store two
+    different files. That matters because the hash is a coordinate whose *disagreement* changes
+    what xarray does: two arrays that disagree on it lose it under arithmetic and refuse to merge,
+    and two that agree do neither. A builder handing back matching hashes for a ``tmin`` and a
+    ``tmax`` would let a downstream test pass whether or not the code under test handles the case.
+
+    Pass ``content_sha256`` to pin one value on every date instead.
     """
     stamp = fetch_datetime or datetime(2026, 5, 2, 12, 0, tzinfo=UTC)
     grids = []
-    for index, date in enumerate(dates):
+    for date in dates:
         zipped = build_grid_zip(element=element, region=region, res=res, date=date, values=values)
         pkg = parse_package(zipped.content, filename=zipped.filename)
         grids.append(
             to_dataarray(
                 pkg,
                 fetch_datetime=stamp,
-                content_sha256=content_sha256 or f"{index:064d}",
+                content_sha256=content_sha256 or _fixture_hash(pkg),
                 release_date=release_date,
                 grid_count=grid_count,
                 provisional_cutoff=provisional_cutoff,

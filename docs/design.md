@@ -159,7 +159,8 @@ def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset: ...       # several
   map, it raises an error instead of guessing a unit).
 - Stamps the provenance — for a time-series grid: `units`, `prism_element`, `prism_region`,
   `prism_resolution`, `prism_release_date`, `prism_grid_count`, `prism_provisional_cutoff`,
-  `prism_dataset_type`, `prism_day_definition`, `fetch_datetime`, `content_sha256`,
+  `prism_dataset_type`, `day_definition` and `prism_day_definition`, `fetch_datetime`,
+  `content_sha256`,
   `prism_climate_version` (the §3 table is the authoritative list of each and where it comes from).
   What varies per date becomes a `time` coordinate in `stack_time`, for one date as for many; the
   rest stay attributes. Normals get the `prism_normals_period` /
@@ -411,7 +412,7 @@ carrying the CRS, and the provenance attributes below.
 | `prism_grid_count` | the web service — read from the `releaseDate` response's grid-count field (one call gets the release date and the count together); the `gridCount` endpoint returns the same number. Never the package's `PRISM_DATASET_RELEASE_NUMBER` field. |
 | `prism_provisional_cutoff` | the stable/provisional cutoff date when fetched — stored so a `provisional` flag stays re-evaluable (requirements §3, F4) |
 | `prism_dataset_type` | `PRISM_DATASET_TYPE` from `.info.txt`, verbatim |
-| `prism_day_definition` | the constant `"24h ending 1200Z on the labeled date"` |
+| `day_definition`, `prism_day_definition` | the same constant `"24h ending 1200Z on the labeled date"`, stamped under both names — the neutral one is what a consumer reads, the prefixed one is the older name and is kept |
 | `fetch_datetime` | set at retrieval |
 | `content_sha256` | hash of the full downloaded `.tif` bytes (before cropping) |
 | `prism_climate_version` | the package version |
@@ -576,8 +577,8 @@ spec and the code agree.
   `fetch` computes half a cell from the resolution and passes it explicitly. Same result, cleaner
   layering.
 - **The decoder self-checks the contract.** `to_dataarray` raises rather than return an array missing
-  `units` or `prism_day_definition` — the "fail loudly, never ship a non-contract array" rule (§6)
-  applied to our own output.
+  `units` or either name for the day definition — the "fail loudly, never ship a non-contract array"
+  rule (§6) applied to our own output.
 - **`fetch` accepts several variables in one call — `element` may be a list.** This honours the
   "Single vs multiple variables" decision above, consequence (b): a multi-variable fetch is several
   downloads (PRISM serves one variable per file), each **stored as it succeeds**, so a mid-fetch
@@ -755,15 +756,23 @@ one shape now, not one per grid count.
   the signature. The marker also puts `testing.py` under `mypy --strict`, which immediately
   found an unannotated `rasterio` return.
 - **The contract is a generic core plus provenance that travels.** *(2026-09-02.)* Two
-  attributes are the core a consumer must *read* to interpret the numbers — `units` and
-  `prism_day_definition` — plus the time axis, which is structural. `_normalize.CONTRACT_CORE`
+  attributes are the core a consumer must *read* to interpret the numbers — `units` and the
+  day definition — plus the time axis, which is structural. `_normalize.CONTRACT_CORE`
   is the single list, and `to_dataarray` raises rather than ship an array without them.
   Everything else is source-specific provenance: carried into a consumer's output, never
   interpreted by it. The split matters because `gddkit` is intended eventually to take
   temperature from more than one source, and because it settles what a consumer does when a
   `prism_*` field is absent — nothing, so a metadata outage at fetch cannot block an analysis
-  later. Names are unchanged; `prism_day_definition` is in the core by function while carrying
-  a `prism_` prefix by name, which is historical rather than a signal.
+  later.
+- **The day definition is stamped under a neutral name as well.** *(2026-09-08.)* This supersedes
+  the last sentence of the entry above, which said the names were unchanged and called the
+  `prism_` prefix historical rather than a signal. The prefix turned out to be a signal
+  to anyone writing against the array: a consumer reading only `prism_day_definition` is writing
+  source-specific code, which is exactly what the generic core exists to avoid. So
+  `to_dataarray` now stamps `day_definition` beside it from the same constant, both are in
+  `CONTRACT_CORE`, and both are in `_SHARED_ATTRS` so a cube and a `Dataset` carry the pair the
+  way a single grid does. `prism_day_definition` is kept and not deprecated — removing a name
+  callers already read buys nothing.
 - **The premise under this was false, and is corrected rather than rebuilt on.**
   *(2026-09-02.)* Both the requirements clause and the decision above spoke of "gaps in
   PRISM's record". There are none — `probe_record_completeness.py` enumerated every date of

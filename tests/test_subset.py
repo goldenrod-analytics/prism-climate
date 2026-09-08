@@ -79,6 +79,9 @@ def test_crop_preserves_provenance_attrs() -> None:
     cropped = crop_bbox(da, (-109.0, 36.5, -108.5, 37.0))
     assert cropped.attrs["prism_element"] == "tmax"
     assert cropped.attrs["units"] == "degC"
+    # both names for the day definition survive, not just the prefixed one
+    assert cropped.attrs["prism_day_definition"] == da.attrs["prism_day_definition"]
+    assert cropped.attrs["day_definition"] == da.attrs["day_definition"]
 
 
 # --- mask_geometry --------------------------------------------------------------------------
@@ -113,6 +116,8 @@ def test_mask_preserves_attrs() -> None:
     triangle = Polygon([(-109, 34.9), (-107.9, 34.9), (-109, 37.1)])
     masked = mask_geometry(da, triangle, mode="outside")
     assert masked.attrs["prism_element"] == "tmax"
+    assert masked.attrs["prism_day_definition"] == da.attrs["prism_day_definition"]
+    assert masked.attrs["day_definition"] == da.attrs["day_definition"]
 
 
 # --- extract_points -------------------------------------------------------------------------

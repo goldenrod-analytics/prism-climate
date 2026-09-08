@@ -105,7 +105,8 @@ written contract is their only coupling, and it is reproduced identically in bot
   | `prism_grid_count` | PRISM update number, 1–8 |
   | `prism_provisional_cutoff` | the stable/provisional cutoff date when fetched (keeps the flag re-evaluable) |
   | `prism_dataset_type` | the `PRISM_DATASET_TYPE` token, verbatim (e.g. `"an91/r2112"` — a compound identifier, not an `AN`/`LT` flag) |
-  | `prism_day_definition` | `"24h ending 1200Z on the labeled date"` |
+  | `day_definition` | `"24h ending 1200Z on the labeled date"` — **the name to read**; it names no source |
+  | `prism_day_definition` | the same value under the older, prefixed name; kept, not deprecated |
   | `fetch_datetime` | UTC time this client retrieved it |
   | `content_sha256` | hash of the `.tif` as downloaded |
   | `prism_climate_version` | this package's version |
@@ -119,7 +120,7 @@ written contract is their only coupling, and it is reproduced identically in bot
   `cube.sel(time=d)["prism_release_date"]`. This holds for **one date as for many** — a
   one-element coordinate is still a coordinate, so a consumer never branches on how many dates it
   asked for. The invariant facts (`units`, `prism_element`, `prism_region`, `prism_resolution`,
-  `prism_day_definition`, `prism_climate_version`) stay attributes. In a **`Dataset` of several
+  `day_definition`, `prism_day_definition`, `prism_climate_version`) stay attributes. In a **`Dataset` of several
   variables** the per-date coordinates are **prefixed with the variable name**
   (`tmin_prism_release_date`, …), since a `Dataset` shares one coordinate namespace.
 - **A version attribute may be absent, never a silent `None`.** If PRISM's metadata service is
@@ -129,7 +130,7 @@ written contract is their only coupling, and it is reproduced identically in bot
 
 - **A generic core, and provenance that travels.** Two of the attributes above are the core a
   consumer must *read* to interpret the numbers: **`units`**, because a degree-day sum computed
-  on °F is a different number, and **`prism_day_definition`**, because a sum accumulated under a
+  on °F is a different number, and **the day definition**, because a sum accumulated under a
   12Z-ending day and one accumulated under local midnight are different numbers with nothing in
   the array to tell them apart. The time axis is the third, and is structural. These are always
   present — the decoder raises rather than ship an array without them.
@@ -140,8 +141,10 @@ written contract is their only coupling, and it is reproduced identically in bot
   the same core. It also means the *absence* of any `prism_*` provenance field can never make an
   array unusable — which is the answer to the may-be-absent rule above.
 
-  `prism_day_definition` is in the core by function while carrying a `prism_` prefix by name.
-  The prefix is historical; it is not a signal that the field is pass-through.
+  The day definition is stamped under **both** names, from one constant, so they cannot disagree.
+  Read `day_definition`: a consumer that takes temperature from more than one source should not
+  have to name PRISM in its own contract to find out where the day ends. `prism_day_definition`
+  is the older name, is kept, and is not deprecated — nothing reading it has to change.
 
 ## Testing against it
 
