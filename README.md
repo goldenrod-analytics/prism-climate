@@ -47,7 +47,11 @@ grids = pc.fetch(
 da = pc.open("~/prism/nm").to_dataarray("tmin")  # reopen anytime; no session state
 da.attrs["units"]  # 'degC' — always set, never inferred
 
-# A nearest-cell point series → (time, point).
+# Read part of a large destination: only the dates asked for are opened.
+grids.dates(element="tmin")  # what is in there, from the manifest
+week = grids.to_dataarray("tmin", start="2024-05-01", end="2024-05-08")
+
+# A nearest-cell point series → (time, point). Costs one grid, whatever the archive holds.
 series = grids.extract_points([(-106.6, 35.1)], element="tmin", ids=["ABQ"])
 
 # Version status of the grids you hold — read from the manifest, no network.

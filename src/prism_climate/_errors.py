@@ -168,6 +168,22 @@ class ElementNotStored(PermanentError):
     """
 
 
+class DateNotStored(PermanentError):
+    """A read asked for a date this destination does not hold.
+
+    Sibling to :class:`ElementNotStored`, and nothing to do with PRISM: the dates are simply not in
+    this directory. It names which ones are missing and what the destination does hold, because the
+    usual cause is a range that runs past what was fetched, and the useful next step is knowing
+    where the stored dates stop.
+
+    **It refuses rather than returning the dates it has.** Handing back 149 days when 150 were
+    asked for is a wrong answer that looks like a right one, and a sum accumulated over it is
+    quietly short with nothing in the caller's code to show it. To read whatever is there, ask for
+    that: filter your dates against ``Destination.dates()`` first, which says in the code that a
+    partial answer is wanted.
+    """
+
+
 class DateNotYetPublished(PermanentError):
     """Every date asked for is one PRISM has not published yet, so there was nothing to fetch.
 

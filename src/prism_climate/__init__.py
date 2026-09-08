@@ -41,6 +41,7 @@ from . import testing as testing
 from ._endpoints import _digits
 from ._errors import (
     AlreadyPresentWarning,
+    DateNotStored,
     DateNotYetPublished,
     DateOutOfRange,
     ElementNotStored,
@@ -103,6 +104,7 @@ __all__ = [
     "TransientError",
     "PermanentError",
     "DateNotYetPublished",
+    "DateNotStored",
     "DateOutOfRange",
     "ElementNotStored",
     "FileTreeUnavailable",
@@ -555,11 +557,45 @@ class Destination:
 
     # --- reads ------------------------------------------------------------------------------
 
+    def dates(self, *, element: str | None = None) -> list[str]:
+        """The dates this destination holds, sorted, as PRISM's own ``YYYYMMDD`` tokens.
+
+        From the manifest, so no network and no grid is opened. The tokens are the form every date
+        argument accepts, so the output feeds straight back into ``dates=`` on the read methods
+        below — which is what it is for: you cannot ask for part of a destination without knowing
+        what is in it.
+
+        Pass ``element`` for one variable. Without it, the dates of every variable, each once — a
+        fetch stores each variable as its own download, so a destination can hold more dates for
+        one than another. An element the destination does not hold gives an empty list rather than
+        raising: asking what is here is a question, where reading it is a request.
+        """
+        return sorted(
+            {k[3] for k in self._store.keys() if element is None or k[0] == element},
+            key=lambda token: (_token_to_datetime64(token), token),
+        )
+
     def to_dataarray(
-        self, element: str, *, geometry: GeometryInput | None = None, mask: MaskMode = None
+        self,
+        element: str,
+        *,
+        dates: DateInput | Sequence[DateInput] | None = None,
+        start: DateInput | None = None,
+        end: DateInput | None = None,
+        geometry: GeometryInput | None = None,
+        mask: MaskMode = None,
     ) -> xr.DataArray:
-        """Load one variable to a contract-shaped ``(time, y, x)`` array (design §2, §3)."""
-        da = self._load_element(element)
+        """Load one variable to a contract-shaped ``(time, y, x)`` array (design §2, §3).
+
+        Give ``dates`` — a single date or a list — or a contiguous ``start``/``end`` range, but not
+        both, exactly as on ``fetch``. Only the dates asked for are opened, so reading a week out of
+        a five-year destination costs a week. Without any of them the whole destination is read.
+
+        A date this destination does not hold raises :class:`DateNotStored` rather than being
+        skipped. ``dates()`` above lists what is here, so asking for the intersection is a line of
+        code that says so.
+        """
+        da = self._load_element(element, dates=_optional_dates(dates, start, end))
         geom = _resolve_geometry(geometry) if geometry is not None else None
         if geom is not None:
             _check_within_extent(geom, self._store.geometry)
@@ -572,11 +608,21 @@ class Destination:
         self,
         elements: Sequence[str],
         *,
+        dates: DateInput | Sequence[DateInput] | None = None,
+        start: DateInput | None = None,
+        end: DateInput | None = None,
         geometry: GeometryInput | None = None,
         mask: MaskMode = None,
     ) -> xr.Dataset:
-        """Load several variables sharing the grid into a ``Dataset`` (per-variable provenance)."""
-        grids = [self.to_dataarray(e, geometry=geometry, mask=mask) for e in elements]
+        """Load several variables sharing the grid into a ``Dataset`` (per-variable provenance).
+
+        The date arguments work as on ``to_dataarray`` and apply to every variable, so a variable
+        missing one of the dates raises rather than coming back shorter than the others.
+        """
+        grids = [
+            self.to_dataarray(e, dates=dates, start=start, end=end, geometry=geometry, mask=mask)
+            for e in elements
+        ]
         return to_dataset(grids)
 
     def extract_points(
@@ -584,6 +630,9 @@ class Destination:
         points: Sequence[PointInput],
         *,
         element: str,
+        dates: DateInput | Sequence[DateInput] | None = None,
+        start: DateInput | None = None,
+        end: DateInput | None = None,
         ids: Sequence[str] | None = None,
         crs: str = "EPSG:4326",
     ) -> xr.DataArray:
@@ -600,7 +649,7 @@ class Destination:
         of the entire archive, which is what a long national archive is read for a few cells out of
         (docs/todo.md, "a large destination cannot be read without loading all of it").
         """
-        keys = self._element_keys(element)
+        keys = self._element_keys(element, dates=_optional_dates(dates, start, end))
         single = len(list(points)) == 1
         series: list[xr.DataArray] = []
         for key in keys:
@@ -940,7 +989,7 @@ class Destination:
             keep_station_list=keep_station_list,
         )
 
-    def _element_keys(self, element: str) -> list[GridKey]:
+    def _element_keys(self, element: str, *, dates: list[str] | None = None) -> list[GridKey]:
         """The stored keys for one variable, in time order, with the refusals every read shares.
 
         Both read paths start here, so neither depends on the other for its guards. They used to:
@@ -969,10 +1018,25 @@ class Destination:
                 f"stored {element!r} grids span more than one resolution ({sorted(resolutions)}); "
                 "they cannot be stacked into one cube — keep one resolution per destination"
             )
-        return keys
+        if dates is None:
+            return keys
 
-    def _load_element(self, element: str) -> xr.DataArray:
-        keys = self._element_keys(element)
+        # Filtered here, on the manifest's keys, so a date that was not asked for is never opened.
+        wanted = list(dict.fromkeys(dates))
+        held = {k[3] for k in keys}
+        missing = [d for d in wanted if d not in held]
+        if missing:
+            stored = sorted(held)
+            raise DateNotStored(
+                f"this destination holds no {element!r} grid for {_first_few(missing)}. "
+                f"It holds {len(stored)} dates, {stored[0]} to {stored[-1]}. "
+                f"Fetch the missing dates into it, or ask for the ones it has — "
+                f"Destination.dates() lists them."
+            )
+        return [k for k in keys if k[3] in set(wanted)]
+
+    def _load_element(self, element: str, *, dates: list[str] | None = None) -> xr.DataArray:
+        keys = self._element_keys(element, dates=dates)
         # A generator, not a list: the assembly folds each grid into the result and drops it, so
         # a destination costs the cube it returns rather than the cube plus every grid in it.
         return assemble_cube((self._decode_entry(k) for k in keys), count=len(keys))
@@ -1188,6 +1252,31 @@ def _resolve_dates(
     if start is not None and end is not None:
         return _endpoints.expand_range(_as_date_token(start), _as_date_token(end))
     raise ValueError("pass dates= (a date or list) or a start=/end= range")
+
+
+def _first_few(dates: list[str], limit: int = 6) -> str:
+    """Name the missing dates, but not all of them — a range off by a year is 365 tokens, and a
+    message nobody reads to the end is a message that does not say anything."""
+    if len(dates) <= limit:
+        return ", ".join(dates)
+    return f"{', '.join(dates[:limit])} and {len(dates) - limit} more"
+
+
+def _optional_dates(
+    dates: DateInput | Sequence[DateInput] | None,
+    start: DateInput | None,
+    end: DateInput | None,
+) -> list[str] | None:
+    """The read side of ``_resolve_dates``: the same rules, plus "none given" meaning everything.
+
+    A fetch must be told which dates to get, so ``_resolve_dates`` raises when it is given nothing.
+    A read given nothing reads the destination, which is what every caller did before there was
+    anything to pass. Everything else is shared, so a date is written the same way on both sides
+    and the refusal to accept a list *and* a range comes from one place.
+    """
+    if dates is None and start is None and end is None:
+        return None
+    return [_digits(token) for token in _resolve_dates(dates, start, end)]
 
 
 def _resolve_geometry(geometry: GeometryInput) -> BaseGeometry:
