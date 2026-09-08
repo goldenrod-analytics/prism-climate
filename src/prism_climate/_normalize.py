@@ -15,7 +15,7 @@ resolution, day definition, package version) stay attributes.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _dist_version
@@ -169,7 +169,10 @@ def stack_time(grids: Sequence[xr.DataArray]) -> xr.DataArray:
 
     prepared = []
     for da in grids:
-        da = da.copy()
+        # A shallow copy: the container is new, so assigning coordinates and attributes below
+        # cannot reach the caller's array, but the pixels are shared rather than duplicated.
+        # `copy()` defaults to deep in xarray, which meant every grid was held twice.
+        da = da.copy(deep=False)
         coords = {
             name: ("time", np.asarray([da.attrs[name]]))
             for name in _PER_DATE_ATTRS
@@ -181,6 +184,111 @@ def stack_time(grids: Sequence[xr.DataArray]) -> xr.DataArray:
 
     cube = xr.concat(prepared, dim="time", combine_attrs="override")
     return cube.sortby("time")
+
+
+def assemble_cube(grids: Iterable[xr.DataArray], *, count: int) -> xr.DataArray:
+    """Join ``count`` single-date grids into a ``(time, y, x)`` cube, allocating the result once.
+
+    Same cube as :func:`stack_time`, and the tests pin that with ``assert_identical`` rather than
+    field by field. The difference is what it costs to build. ``stack_time`` holds the whole
+    sequence, a copy of each member, the array ``xr.concat`` allocates, and one more from the final
+    sort — about five times the data for a moment. This walks the grids one at a time and writes
+    each into a slot of an array allocated up front, so the peak is the result plus one grid.
+
+    **The grids must already be in time order**, which is why this is not a drop-in for
+    ``stack_time``: sorting afterwards is one of the copies being avoided. ``Destination`` sorts its
+    keys by the date they parse to before decoding anything.
+
+    **Not every destination can be served this way, and those fall back rather than fail.**
+    Preallocation needs one shape for every grid and one set of per-date provenance fields. Grids
+    fetched into the same destination with different buffers differ in extent, so when a grid does
+    not match the first, the ones already consumed are rebuilt and the whole sequence goes to
+    ``stack_time``. The answer is the same either way; only the cost differs.
+    """
+    walker = iter(grids)
+    try:
+        da = next(walker)
+    except StopIteration:
+        raise ValueError("assemble_cube needs at least one grid") from None
+
+    template = _CubeTemplate(da)
+    out = np.empty((count, *template.shape), dtype=da.dtype)
+    times: list[Any] = []
+    per_date: dict[str, list[Any]] = {name: [] for name in template.per_date_names}
+    filled = 0
+
+    while True:
+        if not template.matches(da):
+            rebuilt = [template.rebuild(out[i], times[i], per_date, i) for i in range(filled)]
+            return stack_time([*rebuilt, da, *walker])
+        out[filled] = da.values[0]
+        times.append(da["time"].values[0])
+        for name in template.per_date_names:
+            per_date[name].append(da.attrs[name])
+        filled += 1
+        # Dropped before the next grid is pulled, so only one decoded grid is ever alive.
+        del da
+        try:
+            da = next(walker)
+        except StopIteration:
+            break
+
+    if filled != count:
+        raise ValueError(f"assemble_cube was told to expect {count} grids and received {filled}")
+    return template.build(out, times, per_date)
+
+
+class _CubeTemplate:
+    """What every grid in a destination shares, read off the first one.
+
+    Holds the spatial coordinates, the invariant attributes, and which per-date provenance fields
+    are present — the three things a later grid has to agree about for the whole cube to live in
+    one array. It deliberately keeps no reference to the first grid's pixels.
+    """
+
+    def __init__(self, first: xr.DataArray) -> None:
+        self.shape = (first.sizes["y"], first.sizes["x"])
+        self.name = first.name
+        self.y = first["y"]
+        self.x = first["x"]
+        self.spatial = {n: first[n] for n in first.coords if n not in ("time", "y", "x")}
+        self.attrs = {k: v for k, v in first.attrs.items() if k not in _PER_DATE_ATTRS}
+        self.per_date_names = tuple(n for n in _PER_DATE_ATTRS if n in first.attrs)
+
+    def matches(self, da: xr.DataArray) -> bool:
+        return (
+            (da.sizes["y"], da.sizes["x"]) == self.shape
+            and bool(np.array_equal(da["y"].values, self.y.values))
+            and bool(np.array_equal(da["x"].values, self.x.values))
+            and tuple(n for n in _PER_DATE_ATTRS if n in da.attrs) == self.per_date_names
+        )
+
+    def build(
+        self, values: np.ndarray, times: list[Any], per_date: dict[str, list[Any]]
+    ) -> xr.DataArray:
+        cube = xr.DataArray(
+            values,
+            dims=("time", "y", "x"),
+            coords={"time": np.asarray(times), "y": self.y, "x": self.x, **self.spatial},
+            name=self.name,
+            attrs=dict(self.attrs),
+        )
+        return cube.assign_coords(
+            {name: ("time", np.asarray(column)) for name, column in per_date.items()}
+        )
+
+    def rebuild(
+        self, plane: np.ndarray, time: Any, per_date: dict[str, list[Any]], index: int
+    ) -> xr.DataArray:
+        """One already-consumed grid, back in the shape ``stack_time`` expects."""
+        grid = xr.DataArray(
+            plane[np.newaxis, :, :],
+            dims=("time", "y", "x"),
+            coords={"time": np.asarray([time]), "y": self.y, "x": self.x, **self.spatial},
+            name=self.name,
+            attrs={**self.attrs, **{n: per_date[n][index] for n in self.per_date_names}},
+        )
+        return grid
 
 
 def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset:

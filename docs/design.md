@@ -149,6 +149,8 @@ def to_dataarray(pkg: GridPackage, *, fetch_datetime: datetime,
                  release_date: str | None, grid_count: int | None,
                  provisional_cutoff: str | None) -> xr.DataArray: ...
 def stack_time(grids: Sequence[xr.DataArray]) -> xr.DataArray: ...     # a range → (time, y, x)
+def assemble_cube(grids: Iterable[xr.DataArray], *, count: int) -> xr.DataArray: ...  # the same
+                                                                       # cube, allocated once
 def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset: ...       # several variables → Dataset
 ```
 
@@ -166,8 +168,13 @@ def to_dataset(grids: Sequence[xr.DataArray]) -> xr.Dataset: ...       # several
   rest stay attributes. Normals get the `prism_normals_period` /
   `prism_normals_version` variant, with the period read from the FGDC `.xml` rather than a `.info.txt`
   field.
-- **Output shape `(time, y, x)` — confirmed in review.** A single grid is `time`-length 1; `stack_time`
-  concatenates a range along `time`; `to_dataset` combines variables, putting shared attributes on
+- **Two ways to join a range, one answer.** `stack_time` takes a sequence and concatenates it.
+  `assemble_cube` takes the grids one at a time and writes each into an array allocated up front,
+  which is what `Destination` reads through — see the decision on reading a destination without
+  duplicating it, below. Both return the same cube; the tests pin that with `assert_identical`
+  rather than field by field.
+- **Output shape `(time, y, x)` — confirmed in review.** A single grid is `time`-length 1; a range
+  is concatenated along `time`; `to_dataset` combines variables, putting shared attributes on
   the `Dataset` and per-variable attributes (units, element, release date, grid count, dataset type,
   hash) on each member (§3, §7).
 - **Returns:** an `xarray.DataArray` for one grid; `to_dataset` returns an `xarray.Dataset`.
@@ -773,6 +780,27 @@ one shape now, not one per grid count.
   `CONTRACT_CORE`, and both are in `_SHARED_ATTRS` so a cube and a `Dataset` carry the pair the
   way a single grid does. `prism_day_definition` is kept and not deprecated — removing a name
   callers already read buys nothing.
+- **Reading a destination costs the cube once, not five times over.** *(2026-09-08.)* Joining the
+  stored grids used to hold four full copies of the data at the same moment: the list of decoded
+  grids, a *deep* copy of each one — `DataArray.copy()` defaults to deep in xarray, which was not
+  intended — the array `xr.concat` allocates, and one more from a final `sortby("time")`. Measured
+  peak was about **5x** the array handed back, which is why an 8 GB destination wanted 16 GB of
+  memory to read.
+
+  `assemble_cube` allocates the result once and writes each decoded grid into its slot, dropping
+  the grid before the next is pulled, so the peak is the result plus one grid — measured at
+  **1.1x**. `Destination._load_element` sorts its keys by the date each token parses to, which
+  removes the need to sort the cube afterwards and, as a side effect, gets a destination holding
+  both monthly and daily grids in the right order; sorting by raw token puts a shorter token before
+  a longer one that starts the same way.
+
+  `stack_time` keeps its signature and its callers, with the copy made shallow. It is still what
+  `assemble_cube` falls back to when preallocation cannot serve: grids fetched into one destination
+  with different buffers differ in extent, and preallocation needs one shape. The answer is
+  identical on either path and the tests assert that outright.
+
+  Nothing about the API changed, deliberately — a consumer gets the cheaper read without adopting
+  anything.
 - **The premise under this was false, and is corrected rather than rebuilt on.**
   *(2026-09-02.)* Both the requirements clause and the decision above spoke of "gaps in
   PRISM's record". There are none — `probe_record_completeness.py` enumerated every date of

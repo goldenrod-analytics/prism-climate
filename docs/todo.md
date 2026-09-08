@@ -194,14 +194,57 @@ principle rather than on timing.
    and is not fine in library code or a test, so the capability effectively does not exist for
    anyone who cannot write throwaway code against internals.
 
-   The shape is yours. A `dates=` argument on `to_dataarray`, lazy decoding behind dask, or an
-   iterator over stored grids would each solve it. What a consumer needs is any way to read a slice
-   of a large destination whose cost is the slice rather than the archive.
-
    **Why it matters more once item 7 lands.** The point of a national archive is that it is large
    and long-lived and gets read many times for small pieces. A library that can write one but only
    read it whole makes the archive pattern it is being asked to support unusable at the size that
    makes it worth having.
+
+   **Part done 2026-09-08 — a read no longer duplicates the destination in memory.** The 16 GB
+   figure above had a cause nobody had looked for, and it was not the size of the data. Joining the
+   stored grids held four full copies at the same moment: the list of decoded grids, a *deep* copy
+   of each one (`DataArray.copy()` defaults to deep in xarray, which was not intended), the array
+   `xr.concat` allocates, and one more from a final `sortby("time")` that reordered something
+   already in order. Measured peak was **5.1x** the array handed back. One element of that 8 GB
+   destination is about 4 GB of data, and five times 4 GB is what would not fit.
+
+   The cube is now assembled into an array allocated once, one grid at a time, and each grid is
+   dropped before the next is decoded. Measured peak: **1.1x** the result — the floor for anything
+   that returns a real in-memory array. No API change, so every existing caller gets it without
+   adopting anything, and reading *all* the dates is helped, which is the case a date filter can
+   never help. Grids that cannot be preallocated together — different extents, from different
+   `buffer` values in one destination — fall back to the old join and return the same cube.
+
+   **Still open, and this is the rest of the item.** Reading nine cells out of a national archive
+   still decodes every grid, because `extract_points` builds the whole cube before it samples. Two
+   pieces are still to do, in this order:
+
+   - **Stream the point extraction.** Decode one grid, sample the cells, keep the numbers, drop the
+     grid. That makes reading a few cells cost one grid instead of the archive, at any length, and
+     it is the thing the private `_decode_entry` workaround was standing in for.
+   - **`dates=`/`start=`/`end=` on the read methods**, so a caller can ask for a slice, with a
+     `dates()` listing so they can see what a destination holds without going through
+     `release_info`. Undecided when this is built: whether asking for a date the destination does
+     not hold raises, returns the intersection, or warns.
+
+9. **A destination cannot be read at all if the metadata service was down for part of its range.**
+   Found 2026-09-08 while writing the tests for item 8; not caused by that work, and older than it.
+
+   A fetch that cannot reach PRISM's metadata service stores the grid and leaves the version fields
+   absent — deliberate, warned about, and recorded in the requirements. A later fetch into the same
+   destination while the service is up stores those fields. The destination then holds grids that
+   disagree about which provenance fields they carry, and `to_dataarray` raises out of xarray's
+   internals: `ValueError: coordinate 'prism_release_date' not present in all datasets`. The
+   message names nothing a caller can act on, and there is no way to read the destination at all —
+   not even the dates that are fine.
+
+   It is pinned as current behaviour in `tests/test_cube_assembly.py` rather than papered over,
+   because the fix is a contract question and not a memory one: what a missing release date should
+   look like in a `time` coordinate whose other entries are dates. Filling with `None` gives an
+   object-dtype coordinate a consumer has to handle; refusing keeps the strictness but should at
+   least say what is wrong and which dates are involved.
+
+   Related, and probably the same conversation: the deferred "repair version metadata for
+   already-stored grids" below, which exists because a re-run never backfills those fields.
 
 A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
 tracked in the build sequence (§11), not here.

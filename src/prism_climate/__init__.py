@@ -69,7 +69,7 @@ from ._fetch import (
     fetch_mirror,
 )
 from ._fetch import parse_release_records as _parse_release_records
-from ._normalize import stack_time, to_dataarray, to_dataset
+from ._normalize import _token_to_datetime64, assemble_cube, to_dataarray, to_dataset
 from ._package import parse_package
 from ._store import GridKey, IntegrityIssue, Store, is_provisional, is_stale
 from ._subset import bbox_of, crop_bbox, extract_points, mask_geometry
@@ -922,7 +922,14 @@ class Destination:
         )
 
     def _load_element(self, element: str) -> xr.DataArray:
-        keys = sorted((k for k in self._store.keys() if k[0] == element), key=lambda k: k[3])
+        # Sorted by the date each token parses to, not by the token itself, so the grids arrive in
+        # time order and the cube never has to be sorted after it is built — sorting a cube copies
+        # it whole. Sorting by raw token also gets a destination holding both monthly and daily
+        # grids wrong, because a shorter token sorts before a longer one that starts the same way.
+        keys = sorted(
+            (k for k in self._store.keys() if k[0] == element),
+            key=lambda k: (_token_to_datetime64(k[3]), k[3]),
+        )
         if not keys:
             raise ElementNotStored(
                 f"this destination holds no {element!r} grids. It has "
@@ -935,8 +942,9 @@ class Destination:
                 f"stored {element!r} grids span more than one resolution ({sorted(resolutions)}); "
                 "they cannot be stacked into one cube — keep one resolution per destination"
             )
-        grids = [self._decode_entry(k) for k in keys]
-        return stack_time(grids)
+        # A generator, not a list: the assembly folds each grid into the result and drops it, so
+        # a destination costs the cube it returns rather than the cube plus every grid in it.
+        return assemble_cube((self._decode_entry(k) for k in keys), count=len(keys))
 
     def _decode_entry(self, key: GridKey) -> xr.DataArray:
         pkg = self._store.read(key)
