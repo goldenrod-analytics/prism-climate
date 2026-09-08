@@ -213,6 +213,10 @@ def extract_points(da: xr.DataArray, points: Sequence[PointInput], *,
   but so is ocean, so the ids are named in an attribute rather than merged with real missing data. The
   result's coordinates carry both the requested lon/lat and the actual cell centres, so the snap is
   inspectable.
+- **A point series is built grid by grid, never from a finished cube.** `Destination.extract_points`
+  decodes one stored grid, samples the cells out of it, keeps the row of numbers, and drops the grid
+  before opening the next. Sampling and joining commute, so the answer is the one a joined cube
+  would have given — see the decision on what a point series costs, below.
 - **Returns:** a contract-shaped `DataArray` (a `(time, point)` array from `extract_points`); output
   keeps the CRS and the provenance attributes.
 - **Does not:** aggregate (zonal statistics are the caller's job), interpolate, or reproject beyond
@@ -780,6 +784,28 @@ one shape now, not one per grid count.
   `CONTRACT_CORE`, and both are in `_SHARED_ATTRS` so a cube and a `Dataset` carry the pair the
   way a single grid does. `prism_day_definition` is kept and not deprecated — removing a name
   callers already read buys nothing.
+- **A point series costs one grid, not the archive.** *(2026-09-08.)* `Destination.extract_points`
+  used to build the whole cube and sample it, so pulling nine cells out of a national archive
+  decoded gigabytes to hand back a few hundred numbers. It now decodes one grid, samples it, keeps
+  the row, and drops the grid — the order reversed, which is safe because sampling and joining
+  commute. Measured across 10, 20 and 40 dates the peak moved 1.81 to 2.07 MB while the archive
+  went 4.9 to 19.6 MB: a constant, not a share.
+
+  The constant is several times one grid because opening a stored grid holds the zip member's
+  bytes, the masked read, and the float32 cast at once. That is the decoder's cost, not the loop's.
+
+  **One thing had to be undone by hand.** Sampling reads the grid's CRS through `rioxarray`'s
+  `.rio` accessor, and xarray caches an accessor on the array it was used on. The accessor holds
+  the array and the array holds the accessor, so a sampled grid sits in a reference cycle: `del`
+  does not free it and it waits for the cyclic collector, which runs on counts of Python objects
+  that a grid barely moves — its pixels are one buffer. Left alone, the loop retained about twelve
+  grids rather than one. `_release` clears the cache to break the cycle, guarded, because `_cache`
+  is xarray's own attribute rather than part of its interface.
+
+  **Both read paths now share `Destination._element_keys`**, which sorts the stored keys and holds
+  the two refusals every read shares: no grids for that variable, and grids spanning more than one
+  resolution. A point series used to reach those only by being built out of the cube, and stopped
+  doing so when it stopped building one.
 - **Reading a destination costs the cube once, not five times over.** *(2026-09-08.)* Joining the
   stored grids used to hold four full copies of the data at the same moment: the list of decoded
   grids, a *deep* copy of each one — `DataArray.copy()` defaults to deep in xarray, which was not
