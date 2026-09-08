@@ -110,6 +110,94 @@ tracked in the build sequence (§11), not here.
 A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
 tracked in the build sequence (§11), not here.
 
+5. **Stamp the neutral `day_definition` alongside `prism_day_definition`.** Raised 2026-09-07 by
+   the `gddkit` side, which reads either name.
+
+   **The bridge is load-bearing today, and that was measured rather than assumed.** `gddkit`'s
+   `_labeled.py` accepts both names and its own comment calls the fallback temporary — to be
+   deleted once a release stamping the neutral name is the oldest one it supports. Running a real
+   4 km fetch through it on 7 September 2026 showed the input carrying
+   `prism_day_definition: "24h ending 1200Z on the labeled date"` and no neutral name, so the
+   fallback fires on every real array. Deleting it now would break every consumer.
+
+   **Why the neutral name matters to the consumer.** Reading only the prefixed name would be
+   source-specific code, which `gddkit`'s non-goals exclude permanently: it takes temperatures from
+   anywhere, and a PRISM-shaped attribute name in its contract would make a second source a special
+   case. Stamping both costs one line here and removes a permanent branch there.
+
+   Nothing is asked to be removed. The prefixed name is in the §3 core by function while carrying a
+   `prism_` prefix by name, and both can travel together.
+
+6. **Say in the getting-started guide that a larger area costs disk, not download.** The guide
+   already says each fetch "pulls a whole CONUS grid and crops it to your area as it lands". The
+   consequence is not drawn, and it is the opposite of what a reader expects: **the area is free.**
+
+   Measured on 7 September 2026, fetching at continental extent: **2.38 s and 1.77 MB per national
+   grid**, against 2.4 s per grid measured earlier for a nine-cell crop. Cropping saves disk and no
+   time at all.
+
+   That changes how a caller should plan. Fetching one destination covering every location they
+   might ever want costs the same downloads as one cell — only more disk — whereas discovering this
+   late means re-downloading, because the area is fixed on the first fetch and a different area is
+   a different destination. A consumer here spent 27 minutes fetching 150 days for nine cells, then
+   needed six sites in four other states for the same dates and had to fetch them again.
+
+   A sentence under "The mental model" would have prevented that.
+
+7. **Offer a way to keep the national grid without inventing a bounding box.** Companion to item 6:
+   that one asks for the cost model to be documented, this one asks for the archive-building case
+   to be a first-class call rather than a trick.
+
+   **It is reachable today, but only by knowing something you should not have to.** `geometry` is
+   required, so building a national archive means passing a box that covers the country — a caller
+   has to look up roughly `(-125.1, 24.0, -66.4, 50.0)` and hope it is outside PRISM's extent on
+   every side. Getting it slightly wrong silently trims the archive at an edge, and the failure
+   surfaces later as a missing cell in some other analysis rather than as an error at fetch time.
+
+   **And the clip still runs.** Every grid is passed through `crop_bbox` to a box that removes
+   nothing. About 1.4 s of each grid's 2.4 s is local work — unzip, decode, crop, write, manifest —
+   so a clip that cannot remove anything is measurable waste repeated once per grid, and an archive
+   job is thousands of grids.
+
+   Something like `geometry=None` meaning "keep the grid as served", or a named constant for the
+   national extent, would say the intent in the call. The shape is the maintainer's to choose; what
+   the consumer needs is a way to ask for the whole grid that does not depend on the caller knowing
+   the extent.
+
+   **Why anyone wants this.** The archive, not the analysis. Downloads cost per date and not per
+   area (item 6), so one national archive over a date range serves every location in it forever,
+   while a cropped destination serves exactly the area chosen on the first fetch and nothing else.
+   A consumer here has fetched roughly 5,500 national grids across several sessions and needed a
+   different set of cells almost every time.
+
+8. **A large destination cannot be read without loading all of it.** The other half of item 7:
+   that one asks for a way to *build* a national archive, this one is what happens when you then
+   try to read one.
+
+   `to_dataarray` calls `_load_element`, which decodes every stored grid for that element and
+   stacks them. There is no public way to read one date, or a date range, or a point series,
+   without that happening first — `extract_points` and `to_dataset` both go through it.
+
+   **Measured 8 September 2026.** A destination holding 2,339 dates of two elements at continental
+   extent is about 8 GB on disk. Reading nine cells out of it wants roughly **16 GB of memory**,
+   because both elements are decoded and stacked before anything is selected. A consumer here
+   needed thirty-four cells and had to reach for `Destination._decode_entry` — private — decoding
+   one grid at a time and discarding it, which held memory flat at one grid and took 5.5 minutes.
+
+   **The workaround is not one a consumer should be using**, which is the reason this is filed
+   rather than shrugged at. Reaching into a private method is fine in a one-off extraction script
+   and is not fine in library code or a test, so the capability effectively does not exist for
+   anyone who cannot write throwaway code against internals.
+
+   The shape is yours. A `dates=` argument on `to_dataarray`, lazy decoding behind dask, or an
+   iterator over stored grids would each solve it. What a consumer needs is any way to read a slice
+   of a large destination whose cost is the slice rather than the archive.
+
+   **Why it matters more once item 7 lands.** The point of a national archive is that it is large
+   and long-lived and gets read many times for small pieces. A library that can write one but only
+   read it whole makes the archive pattern it is being asked to support unusable at the size that
+   makes it worth having.
+
 ---
 
 ## Deferred to a later release (post-0.1, in scope eventually)
@@ -127,8 +215,32 @@ Each records *why* and *what it waits on*, so a deferral is never a bare mention
 | int16 grid storage | ~halves a multi-decade archive; irrelevant for a few days | a probe of PRISM's COG compression; opt-in only, never a default |
 | Internal chunking / overviews | faster local clips if PRISM's COGs aren't internally tiled | a probe of the COG layout |
 | Direct shapefile (`.shp`) reading | shapely, GeoJSON paths, and geopandas duck-typing already cover geometry input | `pyogrio` as an optional extra, only if asked |
-| Async / concurrent fetching | sync matches the serial, paced fetch discipline; parallelism is deliberately discouraged | a real concurrency need — *not* resume, which is already in 0.1 (F2, §6) |
+| Async / concurrent fetching | sync matches the serial, paced fetch discipline; parallelism is deliberately discouraged | a real concurrency need — *not* resume, which is already in 0.1 (F2, §6). **One has now appeared, with measurements — see the note below this table.** |
 | Repair version metadata for already-stored grids | when the release-date/grid-count service is unavailable at fetch time, 0.1 stores the grid, warns loudly, and leaves the version fields (release date, grid count, provisional cutoff) absent. A re-run skips a grid that is already on disk, so it never backfills that metadata — unlike a *missing* grid, which resumable fetch does re-fetch (F2). Filling it in today means `fetch(replace=True)`, which needlessly re-downloads the grid | a manifest-only repair pass that re-queries the metadata service for stored grids whose version fields are absent and updates the manifest with no re-download — most of the query work already exists in `check_updates` |
+
+### The concurrency deferral now has the need it was waiting on
+
+Recorded 2026-09-07 by the `gddkit` side, which fetched about 2,500 daily grids in a day and will
+need roughly 3,000 more. **The evidence, not a request** — the deferral says it waits on a real
+need, and this is what one looks like.
+
+**The link is not the constraint, and neither is bandwidth.** Timed over 320 dates at continental
+extent, one date (two elements) takes 4.8 s, so **2.38 s per national grid**. A raw `curl` of one
+PRISM file, run *concurrently with the fetch*, completed in **1.05 s at 2.4 MB/s** — full speed,
+which means the fetch was nowhere near saturating anything. Effective throughput through the
+library is **0.76 MB/s**.
+
+So roughly **1 second of each grid is network and 1.4 seconds is local work** — unzip, decode the
+BIL, crop, write, update the manifest. The two costs are near-equal and overlap perfectly: while
+one grid is being decoded, the next could be downloading. Two to four concurrent fetches should
+approach a 2–4× speedup, which turns a four-hour archive job into something over an hour.
+
+Switching a machine from wifi to wired ethernet mid-fetch changed the median from 4.82 s to 5.04 s
+per date — noise, and confirmation that the local link was never the bottleneck.
+
+**Two constraints on whatever is built.** It belongs here rather than in a consumer working around
+the API. And PRISM is a public service run by a university: a handful of concurrent connections is
+neighbourly, dozens is not, so the default should be conservative and the ceiling documented.
 
 Not on this list on purpose: **resumable fetches** are already in 0.1 (F2, §6 — a re-run skips what's
 already stored and continues from the first missing date); the **FTP transport** is resolved (see
