@@ -129,6 +129,60 @@ def test_the_array_builder_takes_values_you_can_assert_on() -> None:
     assert float(da.isel(time=0, y=0, x=0)) == 1.0
 
 
+# --- the builder's content hashes ------------------------------------------------------------
+
+
+def _hashes(da) -> list[str]:
+    return [str(v) for v in da.coords["content_sha256"].values.tolist()]
+
+
+def test_two_elements_built_for_the_same_dates_get_different_hashes() -> None:
+    """The field whose *disagreement* drives what xarray does.
+
+    A real fetch stores a separate file per element and hashes each one, so a tmin and a
+    tmax never share a hash. When two arrays disagree on a coordinate that is not an index,
+    arithmetic drops it and building a Dataset by hand raises. When they agree, neither
+    happens — so a builder that hands back matching hashes lets a downstream test pass
+    whether or not the consumer handles the case at all.
+    """
+    tmin = build_dataarray(element="tmin", dates=["20250501", "20250502"])
+    tmax = build_dataarray(element="tmax", dates=["20250501", "20250502"])
+
+    assert _hashes(tmin) != _hashes(tmax)
+    assert not set(_hashes(tmin)) & set(_hashes(tmax))
+
+
+def test_hashes_still_differ_per_date_within_one_element() -> None:
+    """The other half, and the one an element-aware fix can quietly break: the raster the
+    builder writes is the same default array every time, so a hash taken from the grid bytes
+    alone would collide across dates as well as elements."""
+    da = build_dataarray(element="tmin", dates=["20250501", "20250502", "20250503"])
+
+    assert len(set(_hashes(da))) == 3
+
+
+def test_different_values_give_different_hashes() -> None:
+    """Same element, same date, different numbers. A real fetch would hash two different
+    files here, so the builder does too."""
+    a = build_dataarray(dates=["20250501"], values=np.array([[1.0, 2.0]], dtype="float32"))
+    b = build_dataarray(dates=["20250501"], values=np.array([[3.0, 4.0]], dtype="float32"))
+
+    assert _hashes(a) != _hashes(b)
+
+
+def test_the_same_arguments_give_the_same_hashes() -> None:
+    """Deterministic, so a test that wants to assert on a hash can."""
+    assert _hashes(build_dataarray(element="tmax", dates=["20250501", "20250502"])) == _hashes(
+        build_dataarray(element="tmax", dates=["20250501", "20250502"])
+    )
+
+
+def test_an_explicit_hash_still_overrides_and_lands_on_every_date() -> None:
+    da = build_dataarray(element="tmin", dates=["20250501", "20250502"], content_sha256="f" * 64)
+
+    assert _hashes(da) == ["f" * 64, "f" * 64]
+
+
 # --- py.typed --------------------------------------------------------------------------------
 
 

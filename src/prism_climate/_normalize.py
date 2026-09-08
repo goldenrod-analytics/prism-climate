@@ -35,7 +35,7 @@ DAY_DEFINITION = "24h ending 1200Z on the labeled date"
 #:
 #: These are generic facts about temperature data, not facts about PRISM — a cube from any source
 #: would have to supply them, and a consumer reads them by name. `units` because a degree-day sum
-#: computed on °F is a different number; `prism_day_definition` because a sum accumulated under a
+#: computed on °F is a different number; the day definition because a sum accumulated under a
 #: 12Z-ending day and one accumulated under local midnight are different numbers too, and nothing
 #: in the array distinguishes them. The time axis is the third, and is structural rather than an
 #: attribute.
@@ -45,10 +45,17 @@ DAY_DEFINITION = "24h ending 1200Z on the labeled date"
 #: what lets the same consumer take a cube from somewhere else — a `daymet_*`-stamped array would
 #: carry different provenance and the same core.
 #:
-#: `prism_day_definition` sits in the core by function while carrying a `prism_` prefix by name.
-#: The prefix is historical, not a signal that it is pass-through; renaming it is a contract change
-#: and is deliberately not being made here.
-CONTRACT_CORE = ("units", "prism_day_definition")
+#: **The day definition is stamped under two names, and both are required.** `day_definition` is
+#: the one a consumer should read: a consumer that takes temperatures from more than one source
+#: cannot put a PRISM-shaped name in its own contract without making every other source a special
+#: case. `prism_day_definition` is the older name and is not going away — removing it would break
+#: callers for no gain, and both come from the same constant a few lines above, so they can never
+#: disagree. Requiring both here costs nothing at runtime and keeps the neutral name enforced
+#: rather than incidental.
+#:
+#: Added 2026-09-08, asked for by a downstream consumer that had been reading either name and
+#: carrying a fallback branch for arrays that stamped only the prefixed one.
+CONTRACT_CORE = ("units", "day_definition", "prism_day_definition")
 
 #: Units per element, CF spelling — set explicitly, never inferred (requirements §2, §3).
 UNITS = {
@@ -83,6 +90,7 @@ _PER_DATE_ATTRS = (
 _SHARED_ATTRS = (
     "prism_region",
     "prism_resolution",
+    "day_definition",
     "prism_day_definition",
     "prism_climate_version",
 )
@@ -121,6 +129,7 @@ def to_dataarray(
         "prism_region": meta["region"],
         "prism_resolution": meta["resolution"],
         "prism_dataset_type": pkg.info.get("PRISM_DATASET_TYPE", ""),
+        "day_definition": DAY_DEFINITION,
         "prism_day_definition": DAY_DEFINITION,
         "fetch_datetime": _iso(fetch_datetime),
         "content_sha256": content_sha256,

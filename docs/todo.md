@@ -43,42 +43,39 @@ principle rather than on timing.
    release can add without breaking anyone. This one is present and wrong, and it weakens
    the tests of anybody who trusts it:
 
-   - **Two elements built for the same dates get the same content hash.**
-     `build_dataarray` fills the hash with `f"{index:064d}"`, where the index counts dates.
-     Element is not in it, so a `tmin` and a `tmax` built for the same dates come back
-     byte-identical in that field. A real fetch stores two different files and hashes each
-     one, so the two always differ.
+   - **Done 2026-09-08 — two elements built for the same dates no longer share a hash.**
+     `build_dataarray` filled `content_sha256` with `f"{index:064d}"`, where the index counts
+     dates. Element was not in it, so a `tmin` and a `tmax` built for the same dates came back
+     byte-identical in that field, where a real fetch stores two different files and hashes
+     each one.
 
-     **Why this one costs a consumer something.** The hash is not decoration; it is a field
-     whose *disagreement* drives what `xarray` does. When two arrays disagree on a
-     coordinate that is not an index, arithmetic drops it silently, and building a
-     `Dataset` from them raises `MergeError` naming it. When they agree, neither happens.
-     So the fixture is faithful in shape and unfaithful in the one field a consumer's
-     handling turns on, and a downstream test written against it exercises neither path.
-     It passes whether or not that consumer handles the case at all — the test that hides
-     the bug it was written to catch.
+     **Why it cost a consumer something.** The hash is not decoration; it is a field whose
+     *disagreement* drives what `xarray` does. When two arrays disagree on a coordinate that is
+     not an index, arithmetic drops it silently, and building a `Dataset` from them raises
+     `MergeError` naming it. When they agree, neither happens. So the fixture was faithful in
+     shape and unfaithful in the one field a consumer's handling turns on, and a downstream test
+     written against it exercised neither path. It passed whether or not that consumer handled
+     the case at all — the test that hides the bug it was written to catch. Found while designing
+     `gddkit`'s labeled layer, which takes a `tmin` and a `tmax` and had to decide what happens to
+     their provenance.
 
-     Found while designing `gddkit`'s labeled layer, which takes a `tmin` and a `tmax` and
-     had to decide what happens to their provenance. Measured on real builder output: with
-     the hashes as they come, averaging the two keeps every coordinate; with the hashes set
-     apart by hand, the coordinate disappears without a warning.
+     **The fix this entry originally specified does not work, so it did not ship.** It said to hash
+     the bytes the builder just made — the package's own `.tif` — so the value would differ by
+     element and by date on its own. It does not. The synthetic raster is the same default array
+     every time and neither the element nor the date reaches the file; they live only in the
+     filename. Hashing the `.tif` alone returns one value for `tmin` and `tmax` *and* for every
+     date, which is worse than what was there: dates differed before.
 
-     **The shape of a fix**, for whoever picks it up. Hash the bytes the builder just made
-     rather than counting dates — the package's own `.tif` is right there, and hashing it
-     mirrors what the library does in production, so the value differs by element and by
-     date on its own and cannot drift from reality again. An explicit `content_sha256=`
-     argument keeps pinning a value for a test that needs one.
+     What shipped hashes the filename together with the `.tif` bytes. That varies by element,
+     date, region, resolution, and any `values=` passed — the same things that make a real fetch
+     store two different files — and stays stable across runs, so a test can still pin a value.
+     It gives up the claim that the fixture hashes exactly the quantity production hashes, which
+     no consumer can check: a fixture hash never meets a real one. An explicit `content_sha256=`
+     still pins one value on every date.
 
-     **Nothing currently depends on the value.** The only reference to the counting form is
-     the line that writes it; every test in this repository passes its own hash explicitly.
-     So the change is small, and the only other thing it touches is a docstring.
-
-     The docstring is worth a look at the same time. It says each date gets its own grid so
-     the hash differs per date unless pinned, which is true, and says nothing about two
-     elements — which is where the reader is misled.
-
-A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
-tracked in the build sequence (§11), not here.
+     The same change rewrote the docstring. It had said each date gets its own grid so the hash
+     differs per date unless pinned — true, and silent about two elements, which is where it
+     misled the reader.
 
 4. **Settled 2026-09-02 — `GridUnavailable` says what it means now.** Raised by a downstream
    integrator who asked whether the error conflated "PRISM never published this day" with "the
@@ -107,42 +104,50 @@ tracked in the build sequence (§11), not here.
    differently, and telling them apart currently means matching on the message. A distinct type
    would fix that. Not built: it is error granularity rather than naming, and nobody has asked
    for it.
-A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
-tracked in the build sequence (§11), not here.
 
-5. **Stamp the neutral `day_definition` alongside `prism_day_definition`.** Raised 2026-09-07 by
-   the `gddkit` side, which reads either name.
+5. **Done 2026-09-08 — the neutral `day_definition` is stamped alongside `prism_day_definition`.**
+   Raised 2026-09-07 by the `gddkit` side, which reads either name.
 
-   **The bridge is load-bearing today, and that was measured rather than assumed.** `gddkit`'s
-   `_labeled.py` accepts both names and its own comment calls the fallback temporary — to be
-   deleted once a release stamping the neutral name is the oldest one it supports. Running a real
-   4 km fetch through it on 7 September 2026 showed the input carrying
-   `prism_day_definition: "24h ending 1200Z on the labeled date"` and no neutral name, so the
-   fallback fires on every real array. Deleting it now would break every consumer.
+   **Every real array went through the fallback, and that was measured rather than assumed.**
+   `gddkit`'s `_labeled.py` accepts both names, and its own comment calls the fallback temporary —
+   to be deleted once a release stamping the neutral name is the oldest one it supports. Running a
+   real 4 km fetch through it on 7 September 2026 showed the input carrying
+   `prism_day_definition: "24h ending 1200Z on the labeled date"` and no neutral name at all.
 
-   **Why the neutral name matters to the consumer.** Reading only the prefixed name would be
+   **Why the neutral name matters to the consumer.** Reading only the prefixed name is
    source-specific code, which `gddkit`'s non-goals exclude permanently: it takes temperatures from
    anywhere, and a PRISM-shaped attribute name in its contract would make a second source a special
-   case. Stamping both costs one line here and removes a permanent branch there.
+   case.
 
-   Nothing is asked to be removed. The prefixed name is in the §3 core by function while carrying a
-   `prism_` prefix by name, and both can travel together.
+   **What shipped.** `to_dataarray` stamps both names from the one `DAY_DEFINITION` constant, so
+   they cannot disagree. Both are in `CONTRACT_CORE`, so the decoder refuses to ship an array
+   missing either, and both are in `_SHARED_ATTRS`, so a stacked cube keeps them as attributes and
+   `to_dataset` lifts them to the `Dataset` — the pair travels the way the single name did.
+   `prism_day_definition` is kept and is not deprecated. The reasoning is recorded in
+   the data contract (`requirements.md` §3) and in `design.md`, where it supersedes the
+   2026-09-02 note that said the names were being left alone.
 
-6. **Say in the getting-started guide that a larger area costs disk, not download.** The guide
-   already says each fetch "pulls a whole CONUS grid and crops it to your area as it lands". The
-   consequence is not drawn, and it is the opposite of what a reader expects: **the area is free.**
+   **What the consumer can do now, and not yet.** The fallback in `_labeled.py` can be deleted once
+   the oldest `prism-climate` release `gddkit` supports is one that stamps both names — which is
+   not true until this ships, so the branch stays for now.
 
-   Measured on 7 September 2026, fetching at continental extent: **2.38 s and 1.77 MB per national
-   grid**, against 2.4 s per grid measured earlier for a nine-cell crop. Cropping saves disk and no
+6. **Done 2026-09-08 — the getting-started guide says a larger area costs disk, not download.**
+   The guide already said each fetch "pulls a whole CONUS grid and crops it to your area as it
+   lands". It never drew the consequence, which is the opposite of what a reader expects: the
+   area is free.
+
+   Measured on 7 September 2026, fetching at continental extent: 2.38 s and 1.77 MB per national
+   grid, against 2.4 s per grid measured earlier for a nine-cell crop. Cropping saves disk and no
    time at all.
 
-   That changes how a caller should plan. Fetching one destination covering every location they
-   might ever want costs the same downloads as one cell — only more disk — whereas discovering this
-   late means re-downloading, because the area is fixed on the first fetch and a different area is
-   a different destination. A consumer here spent 27 minutes fetching 150 days for nine cells, then
+   That changes how a caller plans. Fetching one destination covering every location they might
+   ever want costs the same downloads as one cell — only more disk — whereas discovering this late
+   means re-downloading, because the area is fixed on the first fetch and a different area is a
+   different destination. A consumer here spent 27 minutes fetching 150 days for nine cells, then
    needed six sites in four other states for the same dates and had to fetch them again.
 
-   A sentence under "The mental model" would have prevented that.
+   The guide now says it in "The mental model", next to the line the consequence follows from, and
+   says to ask for the wider area up front if the disk is there.
 
 7. **Offer a way to keep the national grid without inventing a bounding box.** Companion to item 6:
    that one asks for the cost model to be documented, this one asks for the archive-building case
@@ -197,6 +202,9 @@ tracked in the build sequence (§11), not here.
    and long-lived and gets read many times for small pieces. A library that can write one but only
    read it whole makes the archive pattern it is being asked to support unusable at the size that
    makes it worth having.
+
+A third build task, `tests/test_day_boundary.py`'s real assertions, waits on the decode modules and is
+tracked in the build sequence (§11), not here.
 
 ---
 

@@ -1,7 +1,7 @@
 """Dates in, at the boundary.
 
 A PRISM date is a **label**, not an instant. The grid tagged ``20260415``
-covers the 24 hours ending 12Z on the 15th, which ``prism_day_definition``
+covers the 24 hours ending 12Z on the 15th, which ``day_definition``
 records; in New Mexico that window is roughly 6am on the 14th to 6am on the
 15th local time, so PRISM's "15 April" is mostly the local 14th.
 

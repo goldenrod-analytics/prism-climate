@@ -36,6 +36,15 @@ Everything else reads from the handle that fetch returns.
   pulls a whole CONUS grid and crops it to your area as it lands, so a long date range is bound by
   bandwidth and disk, not by any rate limit. Pick the resolution deliberately: an 800m grid is about
   25 times the size of a 4km grid.
+- **A larger area costs disk, not download time.** The whole grid comes down either way, so
+  cropping to nine cells and cropping to the whole country take the same time per date. Measured at
+  4km on 7 September 2026, a national grid took 2.4 seconds and 1.8 MB — what a nine-cell crop took
+  too. This follows from the line above, and it is the opposite of what most people expect, so it
+  is worth saying outright.
+
+  Plan the area accordingly. Since the area is fixed on the first fetch, a destination cropped
+  tightly to today's question cannot answer tomorrow's about somewhere else — you fetch the same
+  dates again. If you might want a wider area later and have the disk, ask for it now.
 
 ## Fetch a grid
 
@@ -98,6 +107,7 @@ Attributes:
     prism_element:          tmin
     prism_region:           us
     prism_resolution:       4km
+    day_definition:         24h ending 1200Z on the labeled date
     prism_day_definition:   24h ending 1200Z on the labeled date
     prism_climate_version:  0.1.0
 ```
@@ -264,6 +274,7 @@ Data variables:
 Attributes:
     prism_region:           us
     prism_resolution:       4km
+    day_definition:         24h ending 1200Z on the labeled date
     prism_day_definition:   24h ending 1200Z on the labeled date
     prism_climate_version:  0.1.0
 ```
@@ -430,6 +441,7 @@ Attributes:
     prism_normals_period:   1991-2020
     prism_normals_version:  M5
     prism_dataset_type:     an91/r2207h, normals/9120.b
+    day_definition:         24h ending 1200Z on the labeled date
     prism_day_definition:   24h ending 1200Z on the labeled date
     fetch_datetime:         2026-08-31T19:36:14+00:00
     content_sha256:         895211268f0e9073...
@@ -479,8 +491,10 @@ da.rio.to_raster("tmin_may.tif")
 
 - **The day boundary.** A PRISM day labeled `D` is the 24 hours ending at 12Z on `D` — roughly the
   local pre-dawn — so that grid is drawn mostly from the *previous* local calendar day's weather. The
-  library records this convention in `prism_day_definition` and never shifts PRISM's date label; how
-  you attribute the one-day offset is your call.
+  library records this convention and never shifts PRISM's date label; how you attribute the one-day
+  offset is your call. It is stamped under two names with the same value: read `day_definition`,
+  which names no source, unless you have code already reading `prism_day_definition` — that one is
+  kept and is not going away.
 - **Provenance is the point.** Every output carries which PRISM version produced it and which version
   of this package decoded it. That is what lets a changed answer later be explained rather than
   guessed at. The provenance survives cropping, masking, and point extraction.
