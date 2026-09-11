@@ -86,8 +86,16 @@ verification. If a step was skipped or a test fails, say so plainly.
 
 ### Write for the reader
 
-All prose — docs, reviews, PR descriptions, commit messages — follows `writing_style.md`:
-plain language, no long noun strings, active voice.
+All prose — docs, reviews, PR descriptions, commit messages, **and answers given in
+conversation** — follows the writing style guide: plain language, no long noun strings, active
+voice, and concrete examples rather than narrative alone. The guide is imported here, so every
+session reads it rather than having to remember to open it:
+
+@writing_style.md
+
+`writing_style.md` is a copy from `goldenrod-analytics/house-style`, which holds the one version
+shared by every Goldenrod repository. Change it there, not here; the copy here is overwritten by
+the next sync.
 
 ---
 
