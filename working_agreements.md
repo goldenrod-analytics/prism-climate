@@ -1,4 +1,4 @@
-> **Copied from `goldenrod-analytics/house-style` at commit 784b1e6.** Edit it there, not here; this copy is overwritten by `sync.py`.
+> **Copied from `goldenrod-analytics/house-style` at commit 543a6f8.** Edit it there, not here; this copy is overwritten by `sync.py`.
 
 # Working agreements
 
@@ -145,6 +145,28 @@ argument just outside its valid range. Fix it at the source; do not silence it.
 
 Projects that scan for client names keep the list in a git-ignored local file, because the list of
 names must not itself enter git. Each project's `CLAUDE.md` says how its guard works.
+
+### Never send personal information to an outside service
+
+**Do not put anyone's personal information into a request to an outside service**: email
+addresses, names, phone numbers, home or business addresses, or account details. That covers API
+parameters, web forms, sign-ups, headers and URLs. It holds even when the service says it requires
+the information. Ask first, every time, and wait for a yes.
+
+The same goes for anything done on a person's behalf outside the computer: filling in a form,
+registering, requesting access, or contacting anyone. Ask first.
+
+- **When a website blocks a scripted download, ask the human to download the file** instead of
+  looking for a workaround. It is usually quicker for them, and workarounds are where information
+  gets handed over.
+- **Don't browse personal folders outside the repository** (`Downloads`, `Documents`) without
+  asking.
+
+This rule exists because it was broken: an email address was sent to an open-access lookup service,
+to find a free copy of a paper, without asking. The instruction not to do that was already in
+place, which is why each machine should also run a hook that enforces it. The hook runs before
+every command and web request. It blocks any call containing the strings in a local, private list,
+and asks before sending anything that looks like an email address, phone number or street address.
 
 ### Do not change repository settings or push without being asked
 
