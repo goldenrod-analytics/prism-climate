@@ -808,7 +808,7 @@ prism-climate/                     # repo: goldenrod-analytics/prism-climate
 └── .github/
     ├── workflows/
     │   ├── ci.yml                 # ruff check + format --check, mypy, pytest matrix, sdist round-trip — every push
-    │   └── publish.yml            # on v* tags; Trusted Publishing via OIDC; needs fetch-depth: 0
+    │   └── (publish.yml)          # not written yet: added when the PyPI release is planned (packaging §7)
     └── ISSUE_TEMPLATE/            # require a reproducible example + environment details
 ```
 

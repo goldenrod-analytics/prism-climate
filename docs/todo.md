@@ -22,8 +22,10 @@ principle rather than on timing.
    on the four constants that must never change once the publisher is configured (§10, packaging §2):
    org `goldenrod-analytics`, repo `prism-climate`, workflow `publish.yml`, environment `pypi`.
 2. **Release timing** — governed by the release policy in `packaging-handoff.md` (and the private
-   `distribution-options.md`). The name is claimed with a real, minimal, tested `0.1.0`, **not** a
-   placeholder squat.
+   `distribution-options.md`). The first release is now an archival one: the repository goes public
+   and the release is archived on Zenodo for a DOI, with nothing uploaded to PyPI. The PyPI release
+   comes later, with its own `publish.yml`, which does not exist yet. When it comes, it is a real,
+   tested version, **not** a placeholder squat.
 
 3. **Harden `prism_climate.testing` before 1.0.** The fixture builders were published in a
    deliberately half-finished state, so downstream integration work could stop faking at its own
