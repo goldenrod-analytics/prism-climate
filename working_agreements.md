@@ -1,4 +1,4 @@
-> **Copied from `goldenrod-analytics/house-style` at commit 543a6f8.** Edit it there, not here; this copy is overwritten by `sync.py`.
+> **Copied from `goldenrod-analytics/house-style` at commit 66d74c2.** Edit it there, not here; this copy is overwritten by `sync.py`.
 
 # Working agreements
 
@@ -143,8 +143,9 @@ argument just outside its valid range. Fix it at the source; do not silence it.
   and there is no cleanup pass before that. The rule is the same whatever a repository's visibility
   happens to be today, and it applies from the first commit.
 
-Projects that scan for client names keep the list in a git-ignored local file, because the list of
-names must not itself enter git. Each project's `CLAUDE.md` says how its guard works.
+Each maintainer's machine runs a commit check that blocks client names, personal information and
+business content in every repository (`machine_commit_check.md` in `house-style`). Its list of names
+lives on the machine, outside every repository, because the list must not itself enter git.
 
 ### Never send personal information to an outside service
 

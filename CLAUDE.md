@@ -100,20 +100,33 @@ changes a user's numbers with nothing in their code to show it.** So freshness i
 release-date service, **never** by re-downloading, and store-and-staleness logic is still treated as
 numerical semantics. See `docs/requirements.md` §5.
 
-### How this repository guards secrets and client names, and why PRISM grids are not committed
+### Commit checks, secrets, and why PRISM grids are not committed
 
 These add to "Never commit secrets or client information" in `working_agreements.md`.
 
-- **The hooks run on the commit message too, not just the files.** A clean diff with a client
-  named in the commit message used to pass, because the scan only ever saw staged files -- and
-  a message cannot be edited once it is on a closed pull request. Enable both stages in a fresh
-  clone: `pre-commit install --hook-type commit-msg`. Client names live in a git-ignored local
-  file, so a clone without it checks only the generic phrases; the hook now says so rather than
-  reporting a pass. **Nothing guards a pull request title, body, or comment** -- those never
-  pass through git, so `/audit-diff` and care are what cover them.
-- **The pest and the region are not on that list**, because naming them is allowed. This repository
-  used to forbid them too; that was dropped on 2026-12-17 to match `working_agreements.md` and
-  `gddkit`. A guard that fires on correct work gets ignored before the one time it matters.
+- **This repository has no check for client names or personal information of its own.** That
+  protection lives on the maintainers' machines: a machine-wide git hook (`machine_commit_check.md`
+  in `house-style`) checks every commit, message included, in every repository, then runs the
+  repository's own checks. Its list of names stays on the machine, so it never has to be in a clone.
+  An outside contributor has nothing to set up and nothing that blocks them.
+
+  **This replaced a per-repository guard on 2026-12-17.** That guard read its names from a
+  git-ignored file in each clone. When the file was missing it warned and then passed, and
+  pre-commit shows nothing from a hook that passes, so a clone without the file checked no names
+  while reporting success. Making it refuse instead would have blocked every outside contributor
+  once the repository is public, because they cannot have the list. Clones made before then may
+  still hold `scripts/forbidden-terms.local`; it stays git-ignored, and can be deleted.
+- **`.pre-commit-config.yaml` runs the checks every contributor needs**: ruff, gitleaks
+  (credentials), the whitespace and file-size checks, and the Conventional Commits subject check.
+  On a machine with the machine-wide hook, install them with the global setting hidden, for both
+  stages: `GIT_CONFIG_GLOBAL=/dev/null uv run pre-commit install --hook-type pre-commit --hook-type
+  commit-msg`. The machine hook works through git's global `core.hooksPath`, and plain
+  `pre-commit install` refuses to run while that is set. Once installed, both run on every commit:
+  the machine's check first, then these.
+- **Nothing checks a pull request title, body, or comment.** Those never pass through git, so
+  `/audit-diff` and care are what cover them.
+- **Naming the pest and the region is allowed**, as `working_agreements.md` says. This repository
+  used to forbid them; that was dropped on 2026-12-17.
 - **Secret scanning runs as a pre-commit hook** (`gitleaks`/`detect-secrets`), not as a discipline.
   Releasing to PyPI will use Trusted Publishing via OIDC, so a long-lived PyPI token should never
   exist. The Zenodo token that archives releases is the one deliberate exception, because Zenodo

@@ -28,26 +28,11 @@ repos:
       - id: trailing-whitespace
       - id: check-added-large-files   # guards against committing a full PRISM grid by accident
 
-  # Client names + business/IP-planning content — the leak class gitleaks doesn't cover. Generic
-  # business phrases are baked into the script; client names come from a local, git-ignored file
-  # (scripts/forbidden-terms.local, from the .example). See the LLM review /audit-diff for the
-  # paraphrase/framing net this exact-match hook can't catch.
+  # Client names, personal information and business content are not checked here. That check
+  # runs on each maintainer's machine, for every repository (`machine_commit_check.md` in
+  # house-style), so its list of names never has to be in a clone. See "Commit checks" in CLAUDE.md.
   - repo: local
     hooks:
-      - id: forbidden-terms
-        name: no client names / business-IP content
-        entry: python scripts/check_forbidden_terms.py
-        language: system
-        types: [text]
-
-      # The same scan, over the commit message. A clean diff with the client named in the
-      # message used to pass, because the hook above only ever sees files.
-      - id: forbidden-terms-commit-msg
-        name: no client names / business-IP content (commit message)
-        entry: python scripts/check_forbidden_terms.py
-        language: system
-        stages: [commit-msg]
-
       # Conventional Commits. CI runs this same script against the pull request title, which
       # is what a squash merge actually writes to `main`.
       - id: commit-subject
