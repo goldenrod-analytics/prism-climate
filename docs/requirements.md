@@ -865,6 +865,8 @@ changing which grid vintage a user reads changes their numbers with nothing in t
 6. Add `test_day_boundary.py` against a hand-built fixture: a format check that a decoded grid stamps
    `prism_day_definition` (the established 12Z boundary, the verified-facts section, §2) and keeps
    PRISM's own date label — the library records the boundary, it does not compute one.
-7. Ship a real, minimal, tested `0.1.0` (tag `v0.1.0`) to claim the name — **not** a placeholder
-   squat; run the TestPyPI dry run before real PyPI. Defer the substantive release + announcement
-   per the release-timing policy (§9). The reviewer reviews the plan and code.
+7. Publish `0.1.0` (tag `v0.1.0`) as an archival release: the repository goes public and the GitHub
+   release is archived on Zenodo for a citable DOI, with nothing uploaded to PyPI. The PyPI release
+   comes later, with its own `publish.yml`, and is a real, tested version — **not** a placeholder
+   squat; run the TestPyPI dry run before real PyPI. Release timing follows the release-timing
+   policy (§9). The reviewer reviews the plan and code.
