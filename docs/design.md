@@ -1,7 +1,8 @@
 # prism-climate — Design
 
-**Status:** Draft for review. Signatures are provisional (the design spec finalizes them); the
-transport, cache-format, and output-shape decisions are resolved (§7).
+**Status:** The library this describes is implemented and tested. Its signatures can still change
+while the package is on 0.x. The transport, cache-format, and output-shape decisions are resolved
+(§7).
 
 **What this document is.** `requirements.md` says *what* the library must do and why. This says
 *how* the code is organized and works — module boundaries, function signatures, internals, and the

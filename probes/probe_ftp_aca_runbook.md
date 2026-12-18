@@ -7,9 +7,9 @@ Container Apps *job* to find out. Everything is driven from **Azure Cloud Shell*
 installing locally.
 
 The probe needs only Python's standard library, so it runs in the stock `python:3.13-slim` image
-with no build and no packages. Because this repo is **private**, the container can't download the
-script from GitHub — so we hand the script to the job **inline** (base64). A useful side effect: the
-*only* outbound connection the test makes is the FTP one we're measuring. The job's execution status
+with no build and no packages. The script is handed to the job **inline** (base64) rather than
+downloaded from GitHub. That began because the repository was private when this was written, and it
+stays because the *only* outbound connection the test then makes is the FTP one we're measuring. The job's execution status
 alone tells you the answer (**Succeeded = passive FTP works**, because the script exits 0 only on a
 pass).
 
