@@ -2,12 +2,19 @@
 
 Guidance for Claude Code sessions working in this repository.
 
+The working agreements and writing style shared by every Goldenrod repository come first. Both are
+copies from `goldenrod-analytics/house-style`; change them there, not here.
+
+@working_agreements.md
+@writing_style.md
+
+---
+
 ## What This Project Is
 
 `prism-climate` is an unofficial Python client library for PRISM gridded climate data
 (Oregon State University / NACSE). It fetches, stores, and normalizes PRISM grids into
-documented `xarray` objects, with enough provenance to reproduce a result later. It is
-published to PyPI.
+documented `xarray` objects, with enough provenance to reproduce a result later.
 
 It is one half of a two-package pair. Its sibling `gddkit` computes growing degree days from
 what this package produces. The two never import each other; they are coupled only by a
@@ -16,8 +23,7 @@ degree days** — that is `gddkit` — and must never add another data source.
 
 **Read `docs/requirements.md` before making design decisions**, and the authoritative
 `docs/context/prism-climate-handoff.md` behind it. `requirements.md` says *what* the library
-must do; a later `docs/design.md` will say *how*. When a document and the code disagree, that
-disagreement is a bug worth fixing — don't let it stand.
+must do; `docs/design.md` says *how*.
 
 Two shared documents in **`docs/context/shared/`** own things this repo must not re-derive:
 `packaging-handoff.md` (build backend, `pyproject.toml`, Trusted Publishing, CI, versioning, release
@@ -28,37 +34,9 @@ it rather than from anything here — one copy, so there is nothing to drift.
 They are gitignored and shared with `gddkit` through a directory junction, so they are absent from a
 fresh clone and have to be brought across by hand.
 
----
+### The documents, and what each owns
 
-## Working Agreements
-
-### Discuss the test list before writing tests
-
-**This is the primary review gate.** Before writing test code for any feature or fix:
-
-1. Present the list of test cases in prose — what will be covered, what is deliberately not
-   covered, and which edge cases matter.
-2. Wait for the human to approve or redirect.
-3. Then write the tests, then the implementation.
-
-The rationale: tests are the executable specification. If the test suite targets the right
-functionality, the implementation follows. The human does not need to review every line of
-implementation, but must always have a real conversation about what the tests are aiming at —
-that conversation is where disagreements about intent surface, and it is far cheaper to
-redirect a list than a file.
-
-A test list is not a formality. It should be specific enough to disagree with: "handles bad
-input" is useless; "a grid requested twice within 24 hours is served from the cache on the
-second call, with no second network request" is reviewable.
-
-This gate applies to every implementation task, including small ones. Skipping it because a
-change "obviously only needs one test" is exactly the case where an unexamined assumption
-slips through.
-
-### Keep the documents current as decisions are made
-
-Four documents, four jobs. A decision updates the one that owns it, in the same change that
-makes the decision — not afterwards.
+A decision updates the document that owns it, in the same change that makes the decision.
 
 | Document | Owns | Update when |
 | --- | --- | --- |
@@ -67,34 +45,12 @@ makes the decision — not afterwards.
 | `CLAUDE.md` | how code gets written here | a boundary or convention changes |
 | `README.md` | orientation for a newcomer | scope, status, or how to install and use it changes |
 
-Decisions reached in review are recorded before the pull request merges. A decision that
-lives only in a review thread is lost, and the document that contradicts it becomes actively
-misleading — worse than no document.
-
-When a decision reverses an earlier one, say so and say why. A reversal without its rationale
-reads as an inconsistency for the next person to trip over.
-
-### Follow TDD
-
-Tests first, then implementation. The test list above *is* the plan for the red phase. Do not
-write implementation code before its failing test exists.
-
-### Do not claim something works without running it
-
-Run the tests. Show the output. "Should work" and "the change is complete" are not
-verification. If a step was skipped or a test fails, say so plainly.
-
-### Write for the reader
-
-All prose — docs, reviews, PR descriptions, commit messages — follows `writing_style.md`:
-plain language, no long noun strings, active voice.
-
 ---
 
 ## Hard Boundaries
 
-These exist because violating them silently dissolves an architectural decision. If one seems
-wrong, raise it — do not route around it.
+These add to the shared boundaries in `working_agreements.md`. They exist because violating them
+silently dissolves an architectural decision. If one seems wrong, raise it — do not route around it.
 
 ### This repository owns PRISM access, and nothing downstream of it
 
@@ -144,7 +100,9 @@ changes a user's numbers with nothing in their code to show it.** So freshness i
 release-date service, **never** by re-downloading, and store-and-staleness logic is still treated as
 numerical semantics. See `docs/requirements.md` §5.
 
-### Never commit secrets, client data, or unvetted PRISM grids
+### How this repository guards secrets and client names, and why PRISM grids are not committed
+
+These add to "Never commit secrets or client information" in `working_agreements.md`.
 
 - **The hooks run on the commit message too, not just the files.** A clean diff with a client
   named in the commit message used to pass, because the scan only ever saw staged files -- and
@@ -153,14 +111,14 @@ numerical semantics. See `docs/requirements.md` §5.
   file, so a clone without it checks only the generic phrases; the hook now says so rather than
   reporting a pass. **Nothing guards a pull request title, body, or comment** -- those never
   pass through git, so `/audit-diff` and care are what cover them.
-- No credentials, tokens, or keys anywhere in the repo — including config or environment files
-  checked into git. Releasing to PyPI uses Trusted Publishing via OIDC, so a long-lived PyPI
-  token should not exist in the first place. Secret scanning runs as a pre-commit hook
-  (`gitleaks`/`detect-secrets`), not as a discipline. **Write every commit as one a stranger will
-  read.** This history is published eventually and there is no cleanup pass before that, so nothing
-  here depends on what the repository's visibility happens to be today — the rule is the same either
-  way, and it applies from the first commit.
-- No client names, client-supplied data, or outputs derived from them — see above.
+- **The pest and the region are not on that list**, because naming them is allowed. This repository
+  used to forbid them too; that was dropped on 2026-12-17 to match `working_agreements.md` and
+  `gddkit`. A guard that fires on correct work gets ignored before the one time it matters.
+- **Secret scanning runs as a pre-commit hook** (`gitleaks`/`detect-secrets`), not as a discipline.
+  Releasing to PyPI will use Trusted Publishing via OIDC, so a long-lived PyPI token should never
+  exist. The Zenodo token that archives releases is the one deliberate exception, because Zenodo
+  offers no equivalent. It lives in GitHub's encrypted settings, never in a file
+  (`packaging-handoff.md` §8).
 - **Default to synthetic test fixtures.** Do **not** commit a real PRISM grid (even a small
   cropped one) as a fixture without first verifying PRISM's terms permit redistribution — their
   terms require acknowledgment and the redistribution stance is unsettled. If a real grid is
@@ -182,7 +140,10 @@ numerical semantics. See `docs/requirements.md` §5.
 
 ## Git
 
-Trunk-based: feature branches and `main`.
+The shared Git practice is in `working_agreements.md`. What follows is specific to this repository.
+
+`docs/context/shared/packaging-handoff.md` owns CI, versioning, and release policy for both
+packages — defer to it for the specifics rather than re-deriving them here.
 
 ### Commit subjects follow Conventional Commits
 
@@ -191,22 +152,19 @@ because subjects here are full sentences and the longest on `main` is 92. Types:
 `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`, `revert`. A `!` marks a
 breaking change. Scope is optional and its vocabulary is deliberately open.
 
-**The pull request title is the one that counts.** Pull requests are squash merged, so the
-title becomes the subject on `main` and the branch's own commit messages are discarded.
+**The pull request title is the one that usually counts.** Most pull requests are squash merged, so
+the title becomes the subject on `main` and the branch's own commit messages are discarded. A rebase
+merge keeps the branch's commits instead, and those were checked one by one when they were made.
 `scripts/check_commit_subject.py` is therefore run twice, from one rule set: the `commit-msg`
 hook checks each local commit, and the `pr-title` workflow checks the title. Two tools would
 drift; one script cannot.
 
 Adopted 2026-09-07. Subjects before that date are not conventional and are left alone.
 
-- Commit or push only when asked. If on `main`, branch first.
-- `docs/context/shared/packaging-handoff.md` owns CI, versioning, and release policy for both
-  packages — defer to it for the specifics rather than re-deriving them here.
-- **Pull requests are squash merged**, by convention rather than by setting — all three merge
-  methods are enabled. Each pull request becomes one commit on `main` whose message is its title
-  and body, so write descriptions accordingly; they are the permanent record.
-
 ### Repository settings, for reference
+
+The reasons behind these defaults are in `working_agreements.md`. This records what is actually set
+here.
 
 **One ruleset holds all of this, and nothing else does.** The rules below live in a repository
 ruleset named `protect main`, not on the older branch protection screen. Both systems were
@@ -218,54 +176,19 @@ there is one place to edit and nothing to keep in step. **When a check is rename
 is the thing to update.**
 
 - **`main` is protected, with no bypass actors.** A direct push fails for everyone, admins
-  included. "Branch first" is now enforced rather than remembered. Force-pushing and deleting
-  are blocked too — but on `main` only. Feature branches take a `--force-with-lease` freely,
-  which the stacked-rebase recipe below depends on.
+  included. Force-pushing and deleting are blocked too — but on `main` only. Feature branches
+  take a `--force-with-lease` freely, which the stacked-rebase recipe in `working_agreements.md`
+  depends on.
 - **CI must pass**: `lint`, `test` on 3.12 through 3.14, `sdist-roundtrip`, and `pr-title`,
   which holds the pull request title to Conventional Commits. That check runs only on pull
   requests, so it lives in its own workflow: a required check that gets skipped on a push
   would block every pull request forever.
-- **A pull request is required. Approvals are not**, deliberately: the review gate here is the
-  test-list conversation, which happens before code exists. Requiring a second human on a
-  two-person repository would block on availability rather than improve review.
+- **A pull request is required. Approvals are not.**
 - **Branches are not required to be up to date with `main`**, so a branch created before another
   pull request merged is not blocked. That rule costs a full cycle to discover and buys little at
   this traffic.
-- **Unresolved review threads block merge — and either the author or the reviewer may resolve
-  them.** The block is deliberate: a thread is a specific question, and letting a pull request
-  merge over one loses the answer. Who may clear it is the part worth stating, because the usual
-  convention is that only the reviewer resolves, and that convention assumes more people than
-  this repository has.
-
-  Leaving it to the reviewer alone would put back exactly the dependency the approvals rule
-  above declines to take on: one open thread, one person unavailable, and the work waits. So the
-  author may resolve a thread on their own pull request once they have answered it. Answer
-  first — resolving is not a way to clear the queue, and an unanswered thread that disappears is
-  worse than one that blocks.
+- **Unresolved review threads block merge, and either the author or the reviewer may resolve
+  them.** The author answers first.
 - **Merged branches are deleted.**
-
-### Stacked pull requests still need a manual rebase
-
-Deleting merged branches means GitHub retargets a stacked pull request to `main` on its own, so it
-no longer sits pointing at a branch that is going nowhere. **That fixes noticing the problem, not
-the problem.**
-
-The upper branch still carries the lower branch's pre-squash commits, and squashing replaced those
-with a single new commit on `main`. So `git rebase main` still tries to replay content that has
-already landed and still conflicts on every commit of it.
-
-Replay only your own commits instead, naming the old base explicitly — as a **commit**, not a
-branch name. The old base is the branch that was just merged, and merged branches are deleted
-here, so `origin/<old-base>` is gone the moment anyone runs `git fetch --prune`: naming it fails
-in exactly the situation this recipe is for, and the failure reads like a typo rather than a
-missing ref. The tip survives on the merged pull request:
-
-```bash
-git fetch origin
-OLD=$(gh pr view <lower-pr-number> --json headRefOid --jq .headRefOid)
-git rebase --onto origin/main "$OLD" <your-branch>
-git push --force-with-lease origin <your-branch>
-```
-
-Check the resulting diff before merging: it should list only the files your branch actually
-touched. If the lower branch's files are in it, the replay picked up commits that already landed.
+- **All three merge methods are enabled.** Squash is the default by convention, and rebase merge is
+  for branches whose commits record separate decisions.
