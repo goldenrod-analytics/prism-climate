@@ -36,7 +36,13 @@ jobs:
           token: ${{ secrets.ZENODO_TOKEN }}
           tag: ${{ github.event.release.tag_name }}
           prerelease: ${{ github.event.release.prerelease }}
-          acknowledgement: "USDA NIFA CPPM EIP Award 2024-70006-43539"
+          # Zenodo's notes field. The award text is copied exactly as given.
+          acknowledgement: >-
+            This work was supported by USDA NIFA CPPM EIP Award 2024-70006-43539. PRISM data and
+            documentation: https://prism.oregonstate.edu. A description of the datasets is at
+            https://prism.oregonstate.edu/documents/PRISM_datasets.pdf, and the modelling methods
+            at https://prism.oregonstate.edu/methods. Use of PRISM data is subject to PRISM's
+            terms of use: https://prism.oregonstate.edu/terms.
 
   publish:
     if: github.event_name == 'workflow_dispatch'
