@@ -4,15 +4,17 @@ type: software
 title: prism-climate
 version: 0.1.0
 abstract: >-
-  prism-climate is an unofficial Python client for PRISM gridded climate data from the PRISM
-  Group at Oregon State University. It fetches daily, monthly and annual grids, and the 1991–2020
+  prism-climate is an unofficial Python client for PRISM gridded climate data from Oregon State
+  University. It fetches daily, monthly and annual grids, and the 1991–2020
   normals, over anonymous FTP with an HTTPS fallback, and stores them in a directory the user
   controls, so a repeated request is served from disk. Each grid is decoded into a documented
   xarray object with correct units, coordinate reference system, missing values as NaN, and
   enough provenance to reproduce a result later, including which PRISM version produced it and
   whether it is still provisional. It can crop to an area of interest and extract point time
-  series. prism-climate is not affiliated with or endorsed by Oregon State University or the
-  PRISM Group.
+  series.
+
+  prism-climate is not affiliated with or endorsed by Oregon State University or the PRISM Group.
+  Use of PRISM data is subject to PRISM's terms of use: https://prism.oregonstate.edu/terms
 authors:
   - given-names: Joanna
     family-names: Bloese
