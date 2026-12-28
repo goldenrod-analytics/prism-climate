@@ -661,8 +661,8 @@ class Destination:
         before the next is opened, so what survives a date is a row of floats rather than a raster
         and the peak does not grow with how many dates are stored. Building the whole cube first
         and sampling that would give the same answer — sampling and joining commute — for the price
-        of the entire archive, which is what a long national archive is read for a few cells out of
-        (docs/todo.md, "a large destination cannot be read without loading all of it").
+        of the entire archive, which is what a long national archive is read for a few cells out
+        of.
         """
         keys = self._element_keys(element, dates=_optional_dates(dates, start, end))
         single = len(list(points)) == 1

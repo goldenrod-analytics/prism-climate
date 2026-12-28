@@ -1,9 +1,9 @@
 """Pulling a point series out of a destination without building the whole cube first.
 
-The other half of todo item 8. Assembling the cube stopped duplicating the data
+Assembling the cube stopped duplicating the data
 (`test_cube_assembly.py`), but a point series still paid for the whole archive: the
 old path joined every stored grid into one cube and then sampled a handful of cells
-out of it. For a national archive read for thirty-four cells, that is gigabytes
+out of it. For a national archive read for a few dozen cells, that is gigabytes
 decoded to hand back a few hundred numbers.
 
 Sampling and joining commute, so the order can be reversed: decode one grid, take the

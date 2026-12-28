@@ -1,4 +1,4 @@
-"""Assembling stored grids into a cube without duplicating the data (todo item 8).
+"""Assembling stored grids into a cube without duplicating the data.
 
 Reading a destination decodes one grid per stored date and joins them along `time`.
 The join used to keep four full copies of the data alive at the same moment -- the
