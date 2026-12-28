@@ -1,5 +1,7 @@
 # Runs automatically on `git commit`. Enable once per clone with:  pre-commit install
-# Secret scanning here is a hook, not a discipline — the repo is public and history is permanent.
+# Secret scanning here is a hook, not a discipline: this history is published eventually and
+# there is no cleanup pass before that, so the rule holds whatever the visibility setting says
+# today. Only the setting states that fact, and no document here should claim it (CLAUDE.md).
 # Pinned revs below are a starting point; bump them with `pre-commit autoupdate`.
 # Hooks run at `pre-commit` unless they say otherwise, so installing the commit-msg stage
 # below does not also re-run ruff and gitleaks against the message file.
