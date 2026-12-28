@@ -3,7 +3,8 @@
 Guidance for Claude Code sessions working in this repository.
 
 The working agreements and writing style shared by every Goldenrod repository come first. Both are
-copies from `goldenrod-analytics/house-style`; change them there, not here.
+copies from Goldenrod's shared style repository, `goldenrod-analytics/house-style`, which is
+private; change them there, not here.
 
 @working_agreements.md
 @writing_style.md
@@ -21,18 +22,12 @@ what this package produces. The two never import each other; they are coupled on
 written data contract (see `docs/requirements.md` §3). **This library must never compute
 degree days** — that is `gddkit` — and must never add another data source.
 
-**Read `docs/requirements.md` before making design decisions**, and the authoritative
-`docs/context/prism-climate-handoff.md` behind it. `requirements.md` says *what* the library
-must do; `docs/design.md` says *how*.
+**Read `docs/requirements.md` before making design decisions.** It says *what* the library must
+do; `docs/design.md` says *how*.
 
-Two shared documents in **`docs/context/shared/`** own things this repo must not re-derive:
-`packaging-handoff.md` (build backend, `pyproject.toml`, Trusted Publishing, CI, versioning, release
-policy, repository hygiene) and `distribution-options.md` (the reasoning behind them). Read
-`packaging-handoff.md` before touching packaging, and take repository status and release timing from
-it rather than from anything here — one copy, so there is nothing to drift.
-
-They are gitignored and shared with `gddkit` through a directory junction, so they are absent from a
-fresh clone and have to be brought across by hand.
+**Release planning lives outside the repository.** Maintainers keep it, with packaging decisions
+shared with `gddkit`, in git-ignored notes under `docs/context/`. If that folder exists, read it
+before packaging or release work; if it does not, nothing in this repository depends on it.
 
 ### The documents, and what each owns
 
@@ -130,12 +125,11 @@ These add to "Never commit secrets or client information" in `working_agreements
 - **Secret scanning runs as a pre-commit hook** (`gitleaks`/`detect-secrets`), not as a discipline.
   Releasing to PyPI will use Trusted Publishing via OIDC, so a long-lived PyPI token should never
   exist. The Zenodo token that archives releases is the one deliberate exception, because Zenodo
-  offers no equivalent. It lives in GitHub's encrypted settings, never in a file
-  (`packaging-handoff.md` §8).
+  offers no equivalent. It lives in GitHub's encrypted settings, never in a file.
 - **Default to synthetic test fixtures.** Do **not** commit a real PRISM grid (even a small
   cropped one) as a fixture without first verifying PRISM's terms permit redistribution — their
   terms require acknowledgment and the redistribution stance is unsettled. If a real grid is
-  ever used, record the terms check in a comment beside it (`shared/packaging-handoff.md` §3).
+  ever used, record the terms check in a comment beside it.
 
 ---
 
@@ -154,9 +148,6 @@ These add to "Never commit secrets or client information" in `working_agreements
 ## Git
 
 The shared Git practice is in `working_agreements.md`. What follows is specific to this repository.
-
-`docs/context/shared/packaging-handoff.md` owns CI, versioning, and release policy for both
-packages — defer to it for the specifics rather than re-deriving them here.
 
 ### Commit subjects follow Conventional Commits
 
