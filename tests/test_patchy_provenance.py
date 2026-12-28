@@ -1,4 +1,4 @@
-"""Reading a destination whose grids disagree about what provenance they carry (todo item 9).
+"""Reading a destination whose grids disagree about what provenance they carry.
 
 A fetch that cannot reach PRISM's metadata service stores the grid anyway and leaves
 the version fields absent — deliberate, warned about at fetch, and written into the

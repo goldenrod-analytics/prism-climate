@@ -1,4 +1,4 @@
-"""Keeping the grid PRISM serves, without inventing a bounding box (todo item 7).
+"""Keeping the grid PRISM serves, without inventing a bounding box.
 
 A fetch has always required a geometry, so building an archive of whole grids meant
 passing a box drawn around the country and hoping it sat outside PRISM's extent on

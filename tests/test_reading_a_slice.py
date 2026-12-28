@@ -1,4 +1,4 @@
-"""Reading part of a destination, and seeing what one holds (todo item 8).
+"""Reading part of a destination, and seeing what one holds.
 
 The last piece of the item. Assembling a cube stopped duplicating the data and a
 point series stopped paying for the whole archive, but there was still no way to say
