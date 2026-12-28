@@ -1,7 +1,6 @@
 # prism-climate — Requirements
 
 **Status:** Reviewed and approved. The authoritative, standalone statement of what the library must do, grounded in the verified PRISM web-service and FTP documentation and the live services.
-**Author:** Melanie, with Claude Code.
 **Date:** 2026-08-27; FTP transport adopted and simplified through review, 2026-08-29 to 2026-08-31.
 
 **Source documents and precedence** (when they disagree, higher wins):
@@ -12,8 +11,8 @@
    own website prose, and its PDFs, are sometimes stale; trust the live service over both (the FTP
    tree order in §2 is one such correction).
 
-Two companion docs own things this document does **not** re-derive: `docs/context/packaging-handoff.md`
-(build backend, `pyproject.toml`, Trusted Publishing, CI, and generalized release policy — its concrete decisions appear in the packaging and build-sequence sections, §10–11) and `distribution-options.md` (private).
+Packaging is shared with `gddkit` and decided once for both; its concrete values are recorded in the
+packaging and build-sequence sections (§10–11).
 
 > **Note on this doc's job.** This is the **authoritative** statement of *what must be true* of the
 > library, grounded in the verified web-service facts. Several early DECISIONs have since been
@@ -321,21 +320,16 @@ carries enough to diagnose both:
 | `content_sha256` | hash of the `.tif` as downloaded |
 | `prism_climate_version` | package version |
 
-`gddkit` passes these through to its own output, so an accumulated-GDD raster stays traceable to the
-exact grids that produced it. That property is the point; protect it.
-
-> **⚠ Pending `gddkit` confirmation** (implemented and in use; to be ratified with `gddkit`'s
-> maintainer, then this marker removed). The two rules below cover the multi-date and multi-variable
-> shapes the original single-grid contract did not spell out.
+Every array carries enough to trace it to the exact grids that produced it. `gddkit` reads only
+`units` and the day definition; it carries the rest onto its own output only when its caller names
+them, and stamps an identifier the caller supplies (the data contract in both READMEs).
 
 **Where the provenance attributes live, by shape.** The table above is the **single-grid** form: each
 attribute is a scalar on the `DataArray`. When an output spans several dates or several variables, the
 attributes that vary per date can no longer be scalars, so they move onto the coordinates while the
 invariant attributes stay put:
 
-- **A single grid** (`time` length 1) → every attribute is a **scalar attribute**, exactly as the
-  table lists.
-- **One variable, several dates** (a `(time, y, x)` cube) → the attributes that vary per date —
+- **One variable, one date or several** (a `(time, y, x)` cube, even when `time` has length 1) → the attributes that vary per date —
   `prism_release_date`, `prism_grid_count`, `prism_provisional_cutoff`, `prism_dataset_type`,
   `content_sha256`, `fetch_datetime` — become **coordinates indexed along `time`** (one value per
   date), read as `cube["prism_release_date"]` and kept aligned under `.sel(time=…)`. The invariant
@@ -367,9 +361,9 @@ normals, which carry *no* `normals` segment at all). Store it verbatim as in the
 | `prism_normals_period` | the 30-year period, e.g. `"1991-2020"` — read from the `.xml` `<timeperd>` (there is no plain `.info.txt` period field) |
 | `prism_normals_version` | the normals vintage, read from the package's `PRISM_DATASET_VERSION` (e.g. `"M5"` for the 2024 temperature normals, `"M3"` for the 2021 solar normals) |
 
-**Boundary note:** `gddkit` leaves the day-boundary definition to its caller — it accepts whatever daily
-tmin/tmax it's given. So PRISM's 12Z day definition — now established (the verified-facts section, §2)
-— is *this library's* to carry and stamp, not `gddkit`'s.
+**Boundary note:** PRISM's 12Z day definition — established in the verified-facts section (§2) — is
+*this library's* to stamp. `gddkit` does not know where any source's day ends; it requires the day
+definition on its input and refuses an array without one.
 
 **A version field the whole cube cannot supply is left off it.** *(2026-09-08.)* The rule above —
 these three may be absent — is stated per array. A destination can hold grids that disagree, because
@@ -402,16 +396,12 @@ there.
 Nothing is removed. `prism_day_definition` stays and is not deprecated; both values come from one
 constant, so they cannot drift apart.
 
-Everything else is **source-specific provenance**: it travels with the data and a consumer
-carries it into its own output, but never interprets it. The split matters because `gddkit` is
+Everything else is **source-specific provenance**: it travels with the data, and a consumer
+never has to interpret it (`gddkit` carries it only when its caller names the fields to keep). The split matters because `gddkit` is
 intended eventually to take temperature from more than one source — a cube from elsewhere
 would carry different provenance and the same core — and because it answers what a consumer
 does when a `prism_*` field is absent: nothing. Absence of pass-through provenance can never
 make an array unusable, so a metadata outage at fetch time cannot block an analysis later.
-
-The names are **not** changing in this pass; the split is which fields are which.
-`prism_day_definition` is in the core by function while carrying a `prism_` prefix by name —
-historical, not a signal that it is pass-through.
 
 ---
 
@@ -725,8 +715,8 @@ deferred, read-only capability (§9), not part of 0.1.
 
 ## 9. Decisions on record
 
-What is **not** done yet lives in [`todo.md`](todo.md): work still owed for 0.1, decisions
-somebody has to take, and features deliberately deferred. This section keeps only the decisions
+What is **not** done yet lives in [`todo.md`](todo.md): work owed before 1.0, open questions,
+and features deliberately deferred. This section keeps only the decisions
 already made — a requirements document says what the library must do, and that ages on a
 different clock from a list of what is not finished.
 
@@ -759,14 +749,13 @@ dated in `probes/findings.md`.
   probes remain queued, each only if its deferred feature is taken up: the `prior_versions/` check
   (normals version selection) and the solar time-series check.
 
-## 10. Repository structure & packaging (per `packaging-handoff.md`)
+## 10. Repository structure & packaging
 
-Standard `src`-layout. The packaging handoff owns all build/CI/release decisions across both
-packages; the concrete values it fixes are recorded here so they're visible in one place — but
-`packaging-handoff.md` remains the authority, and its guardrails (§13) apply. The module layout
-below is a starting proposal (private, underscore-prefixed).
+Standard `src`-layout. Build, CI and release decisions are shared with `gddkit`; the concrete values
+are recorded here so they're visible in one place. The module layout below is a starting proposal
+(private, underscore-prefixed).
 
-**Fixed constants (packaging §2, do not change after the Trusted Publisher is configured):**
+**Fixed constants (do not change after the Trusted Publisher is configured):**
 org `goldenrod-analytics`; distribution/repo name `prism-climate`; import name `prism_climate`;
 license **Apache-2.0**; Python floor **`>=3.12`**; build backend **hatchling + hatch-vcs** (version
 comes from git tags, not a hardcoded string); release tag format **`v0.1.0`** (leading `v`); publish
@@ -790,7 +779,7 @@ prism-climate/                     # repo: goldenrod-analytics/prism-climate
 │       ├── _package.py            # unzip, parse .info.txt / .stn.csv, extract the COG
 │       ├── _normalize.py          # → DataArray: units, CRS, NaN, provenance attrs (§3)
 │       └── _subset.py             # bbox crop at fetch, polygon mask on read, nearest-cell point extraction (F5)
-├── tests/                         # shipped in the sdist (packaging §5)
+├── tests/                         # shipped in the sdist
 │   ├── test_endpoints.py          # pure URL construction — no network
 │   ├── test_package.py            # unzip/parse against SYNTHETIC fixture grid packages (see below)
 │   ├── test_normalize.py          # contract: dims, units, NaN, provenance attrs
@@ -808,7 +797,7 @@ prism-climate/                     # repo: goldenrod-analytics/prism-climate
 └── .github/
     ├── workflows/
     │   ├── ci.yml                 # ruff check + format --check, mypy, pytest matrix, sdist round-trip — every push
-    │   └── (publish.yml)          # not written yet: added when the PyPI release is planned (packaging §7)
+    │   └── (publish.yml)          # not written yet: added when the PyPI release is planned
     └── ISSUE_TEMPLATE/            # require a reproducible example + environment details
 ```
 
@@ -816,10 +805,10 @@ prism-climate/                     # repo: goldenrod-analytics/prism-climate
 geometries), an HTTP client (`requests` or `httpx`) for the metadata services and the HTTPS-mirror
 file fallback; FTP uses the standard-library `ftplib`, so it adds **no** dependency. `netCDF4` only if `?format=nc` is ever
 supported; `fsspec` only if remote read lands (deferred, §9). **Constrain, don't pin** — floors with
-no ceiling (e.g. `numpy>=1.24`), an upper bound only where a break is known (packaging §5). Any
-runtime dep beyond this list must be flagged, not added silently (packaging §13).
+no ceiling (e.g. `numpy>=1.24`), an upper bound only where a break is known. Any
+runtime dep beyond this list must be flagged, not added silently.
 
-**Test fixtures — a hard rule for this package (packaging §3).** **Default to synthetic fixture grid
+**Test fixtures — a hard rule for this package.** **Default to synthetic fixture grid
 packages.** PRISM's terms require acknowledgment and their redistribution stance is not established,
 so **do not commit a real PRISM grid** (even a small cropped one) as a fixture without first
 verifying the terms permit it — and if one is used, record the terms check in a comment beside it so
@@ -832,7 +821,7 @@ hand-built fixtures, not the live service.
 name, but `prismclimate` does not — check **PyPI and TestPyPI separately**. Keywords: `prism, climate,
 gridded, weather, xarray, cog`.
 
-**README specifics** (packaging §10): it is the PyPI landing page rendered with no GitHub
+**README specifics**: it is the PyPI landing page rendered with no GitHub
 context, so use **absolute** URLs. Must include a one-line description + install; a short "what this
 does *not* do"; the §3 data contract **verbatim** (identical in both packages' READMEs); a plain
 support posture (maintained as time permits, no SLA); and — specific to this package — that it is
@@ -840,7 +829,7 @@ support posture (maintained as time permits, no SLA); and — specific to this p
 Group**, reproducing PRISM's citation requirement and linking their terms of use (users inherit those
 obligations).
 
-**Versioning (packaging §11).** Stay on `0.x` deliberately (breaking changes allowed in minor
+**Versioning.** Stay on `0.x` deliberately (breaking changes allowed in minor
 releases until the API is stress-tested). **Numerical changes never ship as a patch** — any change
 that can alter output is a minor bump minimum with a dedicated `### Changed numerics` changelog entry
 and updated pinned regression values. **Store and staleness semantics count as numerical semantics**:
@@ -853,11 +842,11 @@ changing which grid vintage a user reads changes their numbers with nothing in t
 1. Confirm the four Trusted-Publishing constants (the repo & packaging section, §10) before claiming
    the PyPI name (§9, "Still to do"). The transport, cache-format, and output-shape decisions are
    already resolved (§9, "Decisions on record"); all probe work, normals included, is done.
-2. Repo hygiene **first commit** (packaging §3): `LICENSE` (Apache-2.0), `.gitignore`, pre-commit
+2. Repo hygiene **first commit**: `LICENSE` (Apache-2.0), `.gitignore`, pre-commit
    hooks with secret scanning, `CHANGELOG.md` with the numerical-change policy at the top. Never
    commit client names, client data, or credentials.
 3. Configure pending Trusted Publishers on PyPI **and** TestPyPI (keyed on the §10 constants).
-4. Scaffold the rest of the repo (§10). Wire the sdist round-trip (packaging §9) into CI from the
+4. Scaffold the rest of the repo (§10). Wire the sdist round-trip into CI from the
    start — a broken sdist discovered at release time is expensive.
 5. Build inside-out: `_endpoints` → `_fetch` + `_store` → `_package` → `_normalize` → `_subset`,
    with the FTP grid transport and the HTTP releaseDate/gridCount version logic early (the metadata

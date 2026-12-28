@@ -910,8 +910,9 @@ one shape now, not one per grid count.
   (findings.md §7). So collecting absences across a range is still useful, but for different
   reasons than it was built for: a date not published yet, a request built wrong, or a fault
   in the file tree. Two of those three are closer to transient than permanent, which is the
-  opposite of how `GridUnavailable` is classified. What the error should be called, and
-  whether it should stay permanent, is open — `todo.md`.
+  opposite of how `GridUnavailable` is classified. Settled 2026-09-02: the name stays, and it
+  stays permanent, because the cases are indistinguishable where it is raised. Whether a
+  systematically wrong request deserves its own error type is open — `todo.md`.
 - **A range is capped at what PRISM has published; a run of absences stops the fetch.**
   *(2026-09-02.)* Both follow from there being no gaps, and both fix behaviour that was
   wrong once that premise went.
