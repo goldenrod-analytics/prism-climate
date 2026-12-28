@@ -18,11 +18,11 @@ authors = [
   { name = "Joanna Bloese" },
   { name = "Mark Marsalis" },
   { name = "Melanie Kammerer" },
-  { name = "Tim Farkas" },
+  { name = "Timothy Farkas" },
 ]
 maintainers = [
   { name = "Melanie Kammerer", email = "melanie@goldenrodanalytics.com" },
-  { name = "Tim Farkas", email = "tim@goldenrodanalytics.com" },
+  { name = "Timothy Farkas", email = "tim@goldenrodanalytics.com" },
 ]
 keywords = ["prism", "climate", "gridded", "weather", "xarray", "cog"]
 classifiers = [

@@ -4,24 +4,31 @@ type: software
 title: prism-climate
 version: 0.1.0
 abstract: >-
-  An unofficial Python client for PRISM gridded climate data (Oregon State University /
-  NACSE). It fetches, stores, and normalizes PRISM grids into documented xarray objects, with
-  correct units and coordinate reference system and enough provenance to reproduce a result
-  later.
+  prism-climate is an unofficial Python client for PRISM gridded climate data from Oregon State
+  University. It fetches daily, monthly and annual grids, and the 1991–2020
+  normals, over anonymous FTP with an HTTPS fallback, and stores them in a directory the user
+  controls, so a repeated request is served from disk. Each grid is decoded into a documented
+  xarray object with correct units, coordinate reference system, missing values as NaN, and
+  enough provenance to reproduce a result later, including which PRISM version produced it and
+  whether it is still provisional. It can crop to an area of interest and extract point time
+  series.
+
+  prism-climate is not affiliated with or endorsed by Oregon State University or the PRISM Group.
+  Use of PRISM data is subject to PRISM's terms of use: https://prism.oregonstate.edu/terms
 authors:
   - given-names: Joanna
     family-names: Bloese
-    affiliation: New Mexico State University
+    affiliation: "Agricultural Science Center, New Mexico State University, Los Lunas, NM 87031, USA"
     orcid: "https://orcid.org/0000-0002-0104-5687"
   - given-names: Mark
     family-names: Marsalis
-    affiliation: New Mexico State University
+    affiliation: "Agricultural Science Center, New Mexico State University, Los Lunas, NM 87031, USA"
     orcid: "https://orcid.org/0000-0001-8007-5464"
   - given-names: Melanie
     family-names: Kammerer
     affiliation: Goldenrod Analytics
     orcid: "https://orcid.org/0000-0002-0678-9087"
-  - given-names: Tim
+  - given-names: Timothy
     family-names: Farkas
     affiliation: Goldenrod Analytics
     orcid: "https://orcid.org/0000-0002-5342-0194"
