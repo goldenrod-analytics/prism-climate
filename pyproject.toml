@@ -1,5 +1,5 @@
-# Package metadata and tooling config. See docs/context/packaging-handoff.md for the rules
-# behind every choice here. Values marked "frozen" feed PyPI Trusted Publishing and must not
+# Package metadata and tooling config, kept consistent with the sibling package gddkit.
+# Values marked "frozen" feed PyPI Trusted Publishing and must not
 # change after the pending publisher is configured.
 
 [build-system]
@@ -13,7 +13,17 @@ description = "Unofficial Python client for PRISM gridded climate data"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"                        # SPDX form (PEP 639); do NOT also add a License classifier
-authors = [{ name = "Tim Farkas", email = "tim@goldenrodanalytics.com" }]
+# The same authors, in the same order, as CITATION.cff.
+authors = [
+  { name = "Joanna Bloese" },
+  { name = "Mark Marsalis" },
+  { name = "Melanie Kammerer" },
+  { name = "Tim Farkas" },
+]
+maintainers = [
+  { name = "Melanie Kammerer", email = "melanie@goldenrodanalytics.com" },
+  { name = "Tim Farkas", email = "tim@goldenrodanalytics.com" },
+]
 keywords = ["prism", "climate", "gridded", "weather", "xarray", "cog"]
 classifiers = [
   "Development Status :: 3 - Alpha",
@@ -24,7 +34,7 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
 ]
 # Libraries constrain (floors, no ceilings) rather than pin. Add an upper bound only where a
-# break is known. This list is authoritative per the library handoff; do not add silently.
+# break is known. A runtime dependency beyond this list is raised, never added silently.
 dependencies = [
   "numpy>=1.24",
   "xarray>=2023.1.0",
