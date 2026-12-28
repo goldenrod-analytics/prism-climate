@@ -8,22 +8,17 @@ This package is maintained as time permits. Issues are triaged but not guarantee
 any timeline; pull requests are welcome but review may be slow; there is no service-level
 agreement. We would rather state that plainly than imply otherwise.
 
-## Developer Certificate of Origin (DCO)
-
-Every commit must be signed off, certifying you have the right to submit it under the project's
-Apache-2.0 license. Add the sign-off with `-s`:
-
-    git commit -s -m "your message"
-
-That appends a `Signed-off-by: Your Name <your@email>` line to the commit. See
-<https://developercertificate.org> for the certificate you are agreeing to. Without it, a future
-relicensing would require tracking down every contributor for permission.
-
 ## Before you open a PR
 
-- **Discuss the test list first** (see `CLAUDE.md`). Tests are the executable specification here,
-  and it is far cheaper to redirect a list of intended cases than a finished file.
-- Run `pre-commit install` once, so lint, formatting, and secret scanning run on every commit.
+- **Discuss the test list first** (the working agreements, `working_agreements.md`). Tests are the
+  executable specification here, and it is far cheaper to redirect a list of intended cases than a
+  finished file.
+- **Pull request titles follow [Conventional Commits](https://www.conventionalcommits.org):**
+  `type: description`, such as `fix: refuse a datetime where a date is wanted`. A required check
+  refuses any other title. The types are `feat`, `fix`, `docs`, `test`, `refactor`, `perf`,
+  `build`, `ci`, `chore` and `revert` (`scripts/check_commit_subject.py`).
+- Run `pre-commit install --hook-type pre-commit --hook-type commit-msg` once, so lint, formatting,
+  secret scanning and the commit-subject check run on every commit.
 - Run the checks locally before pushing:
 
       uv run ruff check .
