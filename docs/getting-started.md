@@ -11,17 +11,14 @@ It never computes degree days or any other derived value — that stays in your 
 
 ## Install
 
+`prism-climate` is not on PyPI yet. Install a release from GitHub:
+
 ```
-pip install prism-climate
+pip install "prism-climate @ git+https://github.com/goldenrod-analytics/prism-climate@v0.1.0"
 ```
 
 The package pulls in `xarray`, `rioxarray`/`rasterio` (which need GDAL), `shapely`, and `requests`;
-FTP uses the standard library, so it adds no dependency. Until the first release lands on PyPI, install
-from source:
-
-```
-pip install git+https://github.com/goldenrod-analytics/prism-climate
-```
+FTP uses the standard library, so it adds no dependency.
 
 ## The mental model
 
