@@ -1,0 +1,35 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+title: prism-climate
+version: 0.1.0
+abstract: >-
+  An unofficial Python client for PRISM gridded climate data (Oregon State University /
+  NACSE). It fetches, stores, and normalizes PRISM grids into documented xarray objects, with
+  correct units and coordinate reference system and enough provenance to reproduce a result
+  later.
+authors:
+  - given-names: Joanna
+    family-names: Bloese
+    affiliation: New Mexico State University
+    orcid: "https://orcid.org/0000-0002-0104-5687"
+  - given-names: Mark
+    family-names: Marsalis
+    affiliation: New Mexico State University
+    orcid: "https://orcid.org/0000-0001-8007-5464"
+  - given-names: Melanie
+    family-names: Kammerer
+    affiliation: Goldenrod Analytics
+    orcid: "https://orcid.org/0000-0002-0678-9087"
+  - given-names: Tim
+    family-names: Farkas
+    affiliation: Goldenrod Analytics
+    orcid: "https://orcid.org/0000-0002-5342-0194"
+license: Apache-2.0
+repository-code: "https://github.com/goldenrod-analytics/prism-climate"
+keywords:
+  - prism
+  - climate
+  - gridded
+  - weather
+  - xarray
