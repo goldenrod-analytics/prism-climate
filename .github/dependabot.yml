@@ -1,0 +1,8 @@
+# Keeps the GitHub Actions these workflows use up to date, including the pinned Zenodo action in
+# goldenrod-analytics/release-tools: a new version arrives as a pull request here, never by itself.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
